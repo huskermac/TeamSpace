@@ -12,6 +12,8 @@ Read docs/foundations.md first. Rules that keep schools isolated:
 - Add a cross-school test to tests/tenant-isolation.test.ts for every new tenant table.
 - New background work: declare the queue in src/server/jobs/queues.ts and a handler in
   src/worker/handlers.ts. Send jobs with `enqueueInTx` inside the request's transaction.
+- Secrets live only in Infisical (docs/secrets.md). Never add `.env` files or hard-coded keys; add
+  new keys to the catalogue in docs/secrets.md and to all three Infisical environments.
 - After editing src/server/db/schema.ts run `npm run db:generate`; CI checks they are in sync.
 
 @AGENTS.md

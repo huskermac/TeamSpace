@@ -1,7 +1,7 @@
 /**
  * Postgres connection pools. Two roles, two pools:
  *
- * - appPool   (APP_DATABASE_URL, role teamspace_app): used by the web app for all
+ * - appPool   (role teamspace_app, see appDatabaseUrl()): used by the web app for all
  *             member-facing data. Row-Level Security applies to every query.
  * - ownerPool (DATABASE_URL, database owner): used only by the worker, migrations
  *             and admin scripts. It bypasses RLS, so it is never handed to page code.
@@ -9,7 +9,7 @@
  * Pools are created lazily and reused across hot reloads in development.
  */
 import { Pool, type PoolConfig } from "pg";
-import { env } from "../env";
+import { appDatabaseUrl, env } from "../env";
 
 const globalForPools = globalThis as unknown as {
   __teamspaceAppPool?: Pool;
@@ -33,7 +33,7 @@ function makePool(connectionString: string, extra: PoolConfig = {}): Pool {
 }
 
 export function getAppPool(): Pool {
-  globalForPools.__teamspaceAppPool ??= makePool(env("app").APP_DATABASE_URL, {
+  globalForPools.__teamspaceAppPool ??= makePool(appDatabaseUrl(), {
     application_name: "teamspace-web",
   });
   return globalForPools.__teamspaceAppPool;

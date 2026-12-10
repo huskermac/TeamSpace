@@ -11,7 +11,7 @@ import { sql } from "drizzle-orm";
 import { redirect } from "next/navigation";
 import { cache } from "react";
 import { anonymous } from "../db";
-import { env } from "../env";
+import { appDatabaseUrl } from "../env";
 import { enqueueInTx, getSender } from "../jobs/client";
 
 export type CurrentUser = { id: string; authProviderId: string };
@@ -43,7 +43,7 @@ export const getCurrentUser = cache(async (): Promise<CurrentUser | null> => {
     // First visit: copy the basic profile from Clerk and create our user row.
     const profile = await currentUser();
     if (!profile) return null;
-    const boss = await getSender(env("app").APP_DATABASE_URL);
+    const boss = await getSender(appDatabaseUrl());
 
     const id = await db.transaction(async (tx) => {
       const created = await tx.execute<{ id: string | null }>(sql`

@@ -30,9 +30,8 @@ yarn-debug.log*
 yarn-error.log*
 .pnpm-debug.log*
 
-# env files (can opt-in for committing if needed)
+# env files: secrets live in Infisical, never in files (see docs/secrets.md)
 .env*
-!.env.example
 
 # vercel
 .vercel

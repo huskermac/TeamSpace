@@ -114,7 +114,8 @@ profile into our `users` table and, in the same database transaction, queues a
 A Clerk webhook (`/api/webhooks/clerk`) keeps names and emails current and marks deleted accounts.
 Because users are also created on first sign-in, a missed webhook never locks anyone out.
 
-**First admin.** People whose email is listed in `PLATFORM_ADMIN_EMAILS` (a Railway variable)
+**First admin.** People whose email is listed in `PLATFORM_ADMIN_EMAILS` (a secret in
+Infisical)
 become platform admins and admins of Hastings College automatically on their first sign-in. Clerk
 verifies that a person owns their email address before they can sign in, so nobody else can claim
 it. A manual fallback script exists (`npm run admin:grant`).
@@ -139,13 +140,22 @@ before exiting. Failed jobs retry with backoff according to their queue's policy
 
 ## Continuous integration
 
-Every pull request runs four jobs on GitHub Actions; all must pass:
+Every pull request runs five jobs on GitHub Actions; all must pass:
 
-1. **Checks:** lint, formatting, TypeScript types, and "migrations in sync" (fails if someone edited
+1. **Secret scan:** fails if an API key, token or password appears anywhere in the Git history.
+2. **Checks:** lint, formatting, TypeScript types, and "migrations in sync" (fails if someone edited
    the schema without generating a migration).
-2. **Tests:** the full suite against a real Postgres 17 (same major version family as Railway).
-3. **Build:** the production Next.js build and the worker bundles.
-4. **Docker:** builds the exact image Railway will deploy.
+3. **Tests:** the full suite against a real Postgres 17 (same major version family as Railway).
+4. **Build:** the production Next.js build and the worker bundles.
+5. **Docker:** builds the exact image Railway will deploy.
+
+## Secrets
+
+Every key lives in Infisical, which pushes them to Railway's staging and production environments and
+supplies them to developers' machines at run time. Railway manages only `DATABASE_URL`, a reference
+to the database in the same environment; the web app derives its restricted connection from it plus
+`APP_DB_PASSWORD`. CI scans the Git history for leaked keys on every pull request. Details:
+[secrets.md](secrets.md).
 
 ## Not in this phase
 

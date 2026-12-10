@@ -20,6 +20,20 @@ env:
   NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY: pk_test_ZXhhbXBsZS5jbGVyay5hY2NvdW50cy5kZXYk
 
 jobs:
+  secret-scan:
+    name: Secret scan (no keys committed to the repo)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0 # scan the whole history, not just the latest commit
+      - uses: actions/setup-node@v7
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+      # Infisical's scanner checks for API keys, tokens and passwords. Secrets
+      # belong in Infisical, never in Git (docs/secrets.md).
+      - run: npx --yes @infisical/cli@0.45.20 scan --redact --verbose
+
   checks:
     name: Lint, format, types, migrations in sync
     runs-on: ubuntu-latest
