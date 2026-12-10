@@ -1,6 +1,6 @@
 # TeamSpace: Architecture and Plan
 
-**Status:** Draft for review (v0.2, 2026-12-10: hosting moved to Railway)
+**Status:** Draft for review (v0.3, 2026-12-10: Railway hosting; text-message invites; face recognition assessed)
 **Owner:** Steve
 **Purpose:** Define how TeamSpace is built before any code is written: data model, access rules, sign-in and enrollment, media handling, technology stack, costs, and a phased roadmap.
 
@@ -105,8 +105,10 @@ users            (id, auth_provider_id, display_name, email, avatar_key, created
 memberships      (id, school_id, user_id, role[member|moderator|admin],
                   status[pending|active|suspended], approved_by, joined_at)
 membership_eras  (membership_id, era_id, years_text, position)
-invitations      (id, school_id, email, invited_by, era_id?, token_hash,
-                  expires_at, accepted_at)
+invitations      (id, school_id, channel[email|sms|share_link], email?, phone?,
+                  invitee_name?, invited_by, era_id?, token_hash,
+                  sent_at, delivery_status, opened_at, expires_at, accepted_at)
+sms_opt_outs     (phone, opted_out_at)
 join_requests    (id, school_id, user_id, message, claimed_eras, vouched_by?,
                   status, decided_by, decided_at)
 albums           (id, school_id, title, description, cover_media_id, created_by)
@@ -141,9 +143,11 @@ Why a managed identity provider rather than building our own: sign-in is securit
 ### 6.2 Enrollment flows
 
 **Invite (fastest path):**
-1. A member enters a teammate's email (and optionally their era).
-2. The system emails a single-use invite link (expires in 14 days).
+1. A member enters a teammate's **email or mobile number** (and optionally their name and era).
+2. The system sends a single-use invite link by email or text message (expires in 14 days).
 3. The teammate signs in through the link and lands as an **active** member.
+
+Many former teammates will have a known cell number but no known email, so text invites are a first-class option (section 6.3).
 
 **Request to join (for people nobody has invited yet):**
 1. Someone visits the school's page, signs in, and fills in "I played 1978–1981, position, a note."
@@ -152,6 +156,29 @@ Why a managed identity provider rather than building our own: sign-in is securit
 4. Optional later enhancement: two existing members from the same era can vouch, which auto-approves.
 
 Settings per school decide whether members can invite directly or only nominate (admin approves). Default: members can invite directly.
+
+### 6.3 Text-message (SMS) invites
+
+Two complementary ways to invite by text:
+
+**a) Sent by TeamSpace (Twilio).** The member types a number; our worker sends the text through **Twilio**, the most widely used SMS provider. Example message: *"Mike Jones invited you to TeamSpace, the private photo and video site for Hastings College football alumni. Join: https://… Reply STOP to opt out."* We see whether it was delivered, can send one reminder, and keep an audit trail.
+
+**b) Sent from the member's own phone ("Text an invite").** On a phone, the app opens the member's own messaging app with the invite message and link already filled in; the member just presses Send. It costs nothing, needs no carrier registration, and arrives from a number the teammate already knows, which people trust far more than a text from an unfamiliar number. We still track when the link is opened and accepted, just not delivery.
+
+Both use the same invitation record and single-use link. Recommendation: build both in Phase 1. (b) is very little work; (a) covers members on a computer and gives us delivery tracking.
+
+**Carrier registration (A2P 10DLC).** US carriers require any business-style texting from an ordinary 10-digit number ("Application-to-Person", A2P) to be registered, or messages get blocked. Registration has two parts: a **brand** (who is sending) and a **campaign** (what the messages are and how recipients consent). Campaign vetting is manual and takes up to about 5 business days, so we start it in Phase 0. If TeamSpace has no business tax ID (EIN), it registers as a **Sole Proprietor** brand (one phone number, lower volume limits, plenty for invites); if Steve sets up an LLC, it registers as a **Low-Volume Standard** brand.
+
+**Compliance rules we build in:**
+- A text is only ever sent because a specific member asked for it, to a specific number, and the message names that member.
+- Every message identifies TeamSpace and includes "Reply STOP to opt out". Twilio handles STOP/HELP automatically; we also record opt-outs (`sms_opt_outs`) and never text an opted-out number again, from any school.
+- No marketing texts. At most one automatic reminder per invite.
+- Per-member limits (for example 20 text invites per day) so a compromised account can't be used to spam.
+- Texts are sent only during daytime hours in the recipient's likely time zone.
+
+**Cost.** About $0.0083 per text plus a carrier fee of $0.0035–0.005, so roughly $0.013 per invite; 500 invites ≈ $6. Fixed costs: about $1.15/month for the number, $2/month campaign fee (Sole Proprietor), plus one-time $4.50 brand and $15 campaign vetting fees.
+
+Later, the same setup can send opt-in text notifications (for example "your join request was approved"), and Clerk can offer sign-in by text code for members who prefer it.
 
 ## 7. Photos and video
 
@@ -240,13 +267,14 @@ Assumes launch scale from A2: about 200 members, 10,000 photos (~5 MB each, ~50 
 | Clerk | Free up to 50,000 monthly users; Pro ($25) adds multi-factor auth | $0–25 |
 | Cloudflare R2 | ~$0.0185/GB-month (first 10 GB free), downloads free | ~$3 |
 | Mux | Storage $0.003/min/month; first 100,000 viewing minutes free; basic encoding free | ~$5 |
+| Twilio SMS invites | ~$3/month fixed (number + campaign) + ~$0.013 per text; ~$20 one-time setup | $3–8 |
 | Resend, Sentry | Free tiers cover this scale | $0 |
 | Domain name | ~$15/year | ~$1 |
-| **Total** | | **~$35–75/month** |
+| **Total** | | **~$40–85/month** |
 
 At 10x the content (100,000 photos, 15,000 video minutes), the estimate rises to roughly $100–150/month, driven mostly by video storage and database size. Railway's $5 Hobby plan is fine during development; Pro is recommended for launch (larger volume limits, more replicas, and it turns on scheduled database backups by default).
 
-Sources: [Mux pricing](https://www.mux.com/pricing), [Cloudflare R2 pricing](https://developers.cloudflare.com/r2/pricing/), [Cloudflare Stream pricing](https://developers.cloudflare.com/stream/pricing/), [Clerk pricing](https://clerk.com/pricing), [Railway pricing](https://docs.railway.com/pricing/plans), [Railway point-in-time recovery](https://docs.railway.com/volumes/point-in-time-recovery), [Railway backups](https://docs.railway.com/volumes/backups), [Railway PgBouncer](https://docs.railway.com/databases/postgresql-pgbouncer).
+Sources: [Mux pricing](https://www.mux.com/pricing), [Cloudflare R2 pricing](https://developers.cloudflare.com/r2/pricing/), [Cloudflare Stream pricing](https://developers.cloudflare.com/stream/pricing/), [Clerk pricing](https://clerk.com/pricing), [Railway pricing](https://docs.railway.com/pricing/plans), [Railway point-in-time recovery](https://docs.railway.com/volumes/point-in-time-recovery), [Railway backups](https://docs.railway.com/volumes/backups), [Railway PgBouncer](https://docs.railway.com/databases/postgresql-pgbouncer), [Twilio US SMS pricing](https://www.twilio.com/en-us/sms/pricing/us), [Twilio A2P 10DLC fees](https://support.twilio.com/hc/en-us/articles/1260803965530), [Amazon Rekognition pricing](https://aws.amazon.com/rekognition/pricing/).
 
 ## 11. Phased roadmap
 
@@ -257,9 +285,10 @@ Each phase ends with something usable. Multi-school support is designed in from 
 - Railway project with web, worker, and Postgres services; PR environments; point-in-time recovery enabled; migrations; Clerk dev instance; R2 buckets; Mux account.
 - Schema for schools, users, memberships, eras; RLS policies; cross-tenant test suite.
 - Sentry and spend alerts.
+- Start Twilio A2P 10DLC brand and campaign registration (vetting takes up to ~5 business days).
 
 **Phase 1: MVP for Hastings College football (3–5 weeks)**
-- Sign-in, invites, request-to-join with moderator approval.
+- Sign-in, invites by email and text (Twilio-sent and "text from my phone"), request-to-join with moderator approval.
 - Member profiles with era(s) and years.
 - Photo and video upload (multipart, resumable), processing, gallery with filters by era and year, photo viewer, video player, single-item download.
 - Edit/delete own uploads; moderator hide/remove; audit log.
@@ -282,16 +311,61 @@ Each phase ends with something usable. Multi-school support is designed in from 
 - Search by caption and people; "on this day" memories.
 - Usage dashboards for admins.
 
+**Phase 5 (optional): Face-assisted tagging**
+- Opt-in "find photos of me" as described in section 11a, after a legal review of biometric privacy rules.
+
 Durations assume one experienced developer (or an AI-assisted developer working with review) and are rough.
+
+## 11a. Future option: finding photos by who is in them (face recognition)
+
+**Goal:** search the gallery by person ("show me every photo with Dave Miller"), without someone tagging thousands of photos by hand.
+
+### How it works
+Face recognition software finds each face in a photo and converts it into a "face print": a list of numbers describing its geometry. Two prints that are numerically close are probably the same person. Searching by person means comparing prints.
+
+### Options
+
+| Option | How | Cost at our scale | Effort |
+|---|---|---|---|
+| **Managed: Amazon Rekognition** | Worker sends each photo to AWS; AWS stores face prints in a per-school "collection" and answers "who is this?" | ~$0.001–0.002 per photo processed, so 10,000 photos ≈ $10–20 once; storing 30,000 face prints ≈ $0.30/month | 2–3 weeks including review UI. Adds AWS as a vendor. |
+| **Self-hosted open-source** | Run an open-source face model on our worker; store face prints in Postgres with the pgvector extension | Only extra worker compute (a few dollars a month, more during the initial backfill) | 4–6 weeks; we own model quality and updates. Some of the best pre-trained models are licensed for non-commercial use only, which needs checking. |
+| **Manual tagging only** (already in Phase 2) | Members tag people; tags are searchable | $0 | Already planned |
+
+Money is not the obstacle: either automated option costs little at this size. The real issues are accuracy on old photos and the law.
+
+### Accuracy on decades-old photos
+Matching a 2026 selfie against a 1978 team photo works poorly: faces age, and old prints and film are grainy, small, and often shot from a distance (team photos, game action, helmets). The practical approach is to have each member confirm a few photos of themselves *from their era*, and use those as the reference. Expect "suggestions to confirm", not reliable automatic identification.
+
+### Privacy and legal issues (the deciding factor)
+Face prints are **biometric data**, which several US states regulate strictly:
+- **Illinois (BIPA):** written notice, consent (electronic is allowed), a published retention and deletion policy, and no selling. People can sue directly, including class actions, with statutory damages per violation. This is the law behind large settlements against photo-tagging features, including Facebook's.
+- **Texas and Washington:** consent required, plus limits on retention and disclosure; enforced by the state attorney general. Texas has enforced actively.
+- **Colorado** (and a growing list of states with comprehensive privacy laws) treat biometrics as sensitive data requiring consent.
+
+The hard part: running face detection on a photo creates face prints of *everyone* in it, including teammates who never joined, coaches, and people who have since passed away. None of them consented.
+
+### Recommended design, if we build it
+1. **Opt-in only.** A member turns on "find photos of me", reads a plain-language notice, and consents. Nobody else is ever identified automatically.
+2. **Reference from consenting members only.** Face prints are stored only for opted-in members, built from photos they confirm are them.
+3. **Suggestions, not auto-tags.** The system suggests "this might be you"; the member (or a moderator) confirms before any tag appears.
+4. **Discard everything else.** Face prints for faces that don't match an opted-in member are not kept.
+5. **Isolated per school.** Each school has its own collection; prints are never compared across schools.
+6. **Easy opt-out with deletion.** Turning it off deletes that member's face prints promptly, per a published retention policy.
+7. **Legal review first.** A privacy lawyer reviews the notice, consent flow, and retention policy before launch, with particular attention to Illinois members.
+
+### Recommendation
+Don't build it yet. Ship manual people-tagging in Phase 2: it is free, works on any photo, can name people who will never join, and tells us whether people search by person often enough to justify more. If they do, add opt-in face-assisted tagging as **Phase 5**, using Amazon Rekognition (faster to build, better accuracy than we would get ourselves, negligible cost at our scale), following the design above. Nothing in the earlier phases needs to change to allow it later.
 
 ## 12. Decisions needed from Steve
 
 1. **Enrollment model** (A1): invite-or-request with approval, as proposed?
 2. **Video limits** (A3): 4 GB per file cap OK? Any need for full-game film?
-3. **Budget and hosting** (A4): is ~$35–75/month at launch acceptable? (Hosting on Railway was confirmed by Steve on 2026-12-10; Clerk, R2, and Mux still to approve.)
+3. **Budget and hosting** (A4): is ~$40–85/month at launch acceptable? (Hosting on Railway was confirmed by Steve on 2026-12-10; Clerk, R2, and Mux still to approve.)
 4. **Name and domain:** is "TeamSpace" the public name, and should we register a domain now?
 5. **College relationship:** independent alumni site, or coordinate with Hastings College alumni relations (affects use of name/logo)?
 6. **First admins:** who besides Steve will moderate Hastings College?
+7. **Texting identity:** will TeamSpace have a business entity with an EIN (for example an LLC), or register for texting as a sole proprietor? Either works; it changes the carrier registration type.
+8. **Face recognition:** agree to defer it to an optional Phase 5 after manual tagging proves the need?
 
 ## 13. Glossary
 
@@ -300,6 +374,8 @@ Durations assume one experienced developer (or an AI-assisted developer working 
 - **Signed URL:** a link that includes a cryptographic signature and expiry time, granting temporary access to one file.
 - **Egress:** data sent out of a cloud provider to users (downloads, viewing); often billed per GB.
 - **Adaptive streaming:** video delivered in several qualities, with the player switching automatically to match the viewer's connection.
+- **A2P 10DLC:** the US carrier registration system for business text messages sent from ordinary 10-digit numbers.
+- **Biometric data / face print:** a numerical description of a person's face used to recognize them; regulated by several US states.
 - **Multipart upload:** sending a large file in chunks that can be retried individually.
 - **Webhook:** a service calling our app to say something finished (for example, "video ready").
 - **Preview deployment:** a temporary live copy of the site built from a pull request, for review before merging.
