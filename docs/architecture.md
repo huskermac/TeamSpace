@@ -1,6 +1,6 @@
 # TeamSpace: Architecture and Plan
 
-**Status:** Draft for review (v0.1, 2026-12-10)
+**Status:** Draft for review (v0.2, 2026-12-10: hosting moved to Railway)
 **Owner:** Steve
 **Purpose:** Define how TeamSpace is built before any code is written: data model, access rules, sign-in and enrollment, media handling, technology stack, costs, and a phased roadmap.
 
@@ -35,24 +35,21 @@ These are stated so the design has something concrete to aim at. Each one is eas
 ## 3. Architecture at a glance
 
 ```
-                ┌───────────────────────────────────────────┐
-  Browser /     │  Web app (Next.js on Vercel)              │
-  phone   ─────▶│   - Pages (gallery, upload, members)      │
-                │   - Server-side API (all access checks)   │
-                └──────┬──────────┬──────────┬──────────────┘
-                       │          │          │
-          sign-in      │          │ data     │ "may I upload/view?"
-          ┌────────────▼───┐  ┌───▼──────┐  ┌▼────────────────────┐
-          │ Clerk          │  │ Postgres │  │ Signed, short-lived │
-          │ (identity only)│  │ (Neon)   │  │ URLs                │
-          └────────────────┘  └──────────┘  └──┬───────────────┬──┘
-                                               │               │
-                                   ┌───────────▼───┐   ┌───────▼────────┐
-                                   │ Cloudflare R2 │──▶│ Mux (video     │
-                                   │ (originals,   │   │ streaming)     │
-                                   │ photos, thumbs)│  └────────────────┘
-                                   └───────────────┘
-                 Background jobs (Inngest): thumbnails, send to Mux, emails (Resend)
+                ┌──────────────── Railway project ─────────────────┐
+  Browser /     │  Web app (Next.js)       Worker (background jobs) │
+  phone   ─────▶│   - Pages, server API     - thumbnails            │
+                │   - all access checks     - hand videos to Mux    │
+                │          │                - emails (Resend)       │
+                │          ▼                        │               │
+                │      PostgreSQL  ◀────────────────┘               │
+                │      (data + job queue, point-in-time recovery)   │
+                └──────────┬───────────────────────┬────────────────┘
+                 sign-in   │                       │ signed, short-lived URLs
+          ┌────────────────▼┐            ┌─────────▼─────┐   ┌────────────────┐
+          │ Clerk           │            │ Cloudflare R2 │──▶│ Mux (video     │
+          │ (identity only) │            │ (originals,   │   │ streaming)     │
+          └─────────────────┘            │ photos,thumbs)│   └────────────────┘
+                                         └───────────────┘
 ```
 
 The key ideas:
@@ -167,6 +164,8 @@ Settings per school decide whether members can invite directly or only nominate 
 
 ### 7.2 Processing (background jobs)
 
+Jobs run on a dedicated **worker** service. The job queue lives in Postgres itself (using the pg-boss library), so queued work is covered by the same backups as everything else and there is no separate queue service to run or pay for.
+
 - **Photos:** generate a thumbnail (~400 px) and a display version (~2000 px), both in a modern compressed format, plus read the photo's embedded date when present. Originals are untouched. Phone photos in HEIC format are converted for display.
 - **Videos:** hand Mux a short-lived link to the original in R2. Mux makes streaming versions at several quality levels and a poster image, then notifies us via webhook, and the item becomes `ready`.
 - Failures retry automatically, then mark the item `failed` and tell the uploader.
@@ -188,29 +187,34 @@ Settings per school decide whether members can invite directly or only nominate 
 | Layer | Choice | Why | Swap-out path |
 |---|---|---|---|
 | Language | **TypeScript** everywhere | One language for front and back end; types catch errors early; largest hiring/help pool. | n/a |
-| Web framework | **Next.js** (React) | Pages and server API in one project; mature; first-class on Vercel. | Runs on any Node host or in a container. |
-| Hosting | **Vercel** | Zero server management, automatic preview site for every change, global CDN. | Container on AWS/Fly/Render. |
-| Database | **PostgreSQL on Neon** | Postgres is the most robust general database and supports Row-Level Security. Neon adds automatic backups with point-in-time restore and instant "branches" for test copies. | Any managed Postgres (AWS RDS, Supabase) via standard dump/restore. |
+| Web framework | **Next.js** (React) | Pages and server API in one project; mature; very large community. | Runs on any Node host or in a container. |
+| Hosting | **Railway** (web app + worker) | Same platform as Steve's other projects: one bill, one operating playbook. Always-on servers keep a small, steady pool of database connections (no serverless connection storms) and have no function time limits. PR environments give a live preview per pull request. | Any container host (Render, Fly, AWS ECS); the app is a standard Node server. |
+| Database | **PostgreSQL on Railway** | Postgres is the most robust general database and supports Row-Level Security. Railway adds point-in-time recovery (about 4 weeks), scheduled daily/weekly/monthly snapshots, and a built-in PgBouncer pooler if we ever need it. | Any managed Postgres (Neon, AWS RDS, Supabase) via standard dump/restore. |
 | Database access | **Drizzle ORM** + SQL migrations | Typed queries, migrations checked into Git so every schema change is reviewed. | Plain SQL. |
 | Identity | **Clerk** | Passwordless email codes, social login, session security, admin dashboard. | Auth.js, WorkOS, Cognito; our permissions don't depend on it. |
 | File storage | **Cloudflare R2** | Free egress, S3 API. | AWS S3 or Backblaze B2. |
 | Video | **Mux** | Adaptive streaming, signed playback, generous free viewing minutes. | Cloudflare Stream; originals are ours. |
-| Background jobs | **Inngest** | Reliable retries and scheduling for thumbnailing, video hand-off, emails, cleanup, without running a queue server. | Trigger.dev, or a queue on AWS. |
+| Background jobs | **Worker service on Railway + pg-boss** (queue stored in Postgres) | Retries, scheduling, and no extra vendor; jobs share the database's backups. | Inngest or Trigger.dev (hosted), or a queue on AWS. |
 | Email | **Resend** | Invites and notifications; simple API; good deliverability. | Postmark, SES. |
 | Error tracking | **Sentry** | See and fix errors users hit. | Any APM. |
 | Code & CI | **GitHub + GitHub Actions** | Tests, type checks, and lint on every pull request; nothing merges red. | n/a |
 
 ### 8.1 Environments
 
-- **Local:** each developer's machine, against a Neon branch.
+- **Local:** each developer's machine, with Postgres in a local container.
 - **Preview:** every pull request gets its own live URL and its own database branch, so changes can be clicked through before merging.
 - **Production:** `main` branch only, deployed automatically after checks pass.
 
-Secrets (API keys) live in Vercel's encrypted environment settings, never in the repo.
+Each Railway environment (production, and a temporary one per pull request) has its own app, worker, and database, so previews never touch real member data.
+
+Secrets (API keys) live in Railway's environment variables, never in the repo.
+
+**Database connections and RLS.** The app tells the database who the current user is *inside each transaction* (`SET LOCAL`), not once per connection. That keeps Row-Level Security correct whether or not a connection pooler sits in between.
 
 ### 8.2 Alternatives considered
 
 - **Supabase (all-in-one: Postgres + auth + storage).** Fewer vendors and RLS built in. Rejected as the primary choice because its storage charges for egress and it couples identity, data, and files to one vendor. A reasonable "simpler" option if vendor count becomes a concern.
+- **Vercel (app) + Neon (database).** The original v0.1 proposal. Vercel has the most polished Next.js previews and a global CDN; Neon scales to zero when idle and gives each preview its own database branch. Set aside in favor of Railway for consistency with Steve's other projects, an always-on server (no serverless connection pooling concerns, no function time limits), and one fewer vendor. The heavy media is delivered by R2 and Mux anyway, so Vercel's CDN adds little here; Cloudflare can be put in front of Railway if we ever want edge caching.
 - **AWS end-to-end (Cognito, RDS, S3, MediaConvert, CloudFront).** Most control and enterprise-familiar, but much more setup and operations work, a higher fixed monthly floor, and paid egress. Worth revisiting only at large scale.
 - **Self-hosting video (ffmpeg + HLS ourselves).** Cheapest per minute at scale but a significant engineering and support burden. Not worth it at this size.
 
@@ -223,7 +227,7 @@ Secrets (API keys) live in Vercel's encrypted environment settings, never in the
 - **Moderation:** report button, moderator "hide" action, audit log of removals.
 - **Takedown and consent:** any member can request removal of a photo they appear in; moderators act on it. Terms of use and a privacy notice before launch.
 - **Branding:** using the Hastings College name or logo should be cleared with the college (or the app should present itself as an independent alumni community).
-- **Backups:** Neon point-in-time restore for the database; a nightly job copies new originals to a second provider (for example Backblaze B2) so a single vendor problem or a bad bulk delete can't lose irreplaceable media. (Phase 2.)
+- **Backups:** Railway point-in-time recovery for the database (must be switched on deliberately before launch; a restore creates a new database copy that we then cut over to) plus scheduled snapshots; a nightly job copies new originals to a second provider (for example Backblaze B2) so a single vendor problem or a bad bulk delete can't lose irreplaceable media. (Phase 2.)
 - **Monitoring:** Sentry for errors, uptime checks, spend alerts on every paid service.
 
 ## 10. Cost estimate (December 2026 list prices)
@@ -232,18 +236,17 @@ Assumes launch scale from A2: about 200 members, 10,000 photos (~5 MB each, ~50 
 
 | Service | Pricing basis | Est. monthly |
 |---|---|---|
-| Vercel Pro | $20/month platform fee incl. $20 usage credit | $20 |
-| Neon Launch | $0.106 per compute-hour + $0.35/GB-month; scales to zero when idle | $5–15 |
+| Railway Pro (app, worker, Postgres) | $20/month incl. $20 usage credit; then $10/GB-month RAM, $20/vCPU-month, $0.15/GB-month volume. About 2 GB RAM across three services at low CPU. | $25–40 |
 | Clerk | Free up to 50,000 monthly users; Pro ($25) adds multi-factor auth | $0–25 |
 | Cloudflare R2 | ~$0.0185/GB-month (first 10 GB free), downloads free | ~$3 |
 | Mux | Storage $0.003/min/month; first 100,000 viewing minutes free; basic encoding free | ~$5 |
-| Inngest, Resend, Sentry | Free tiers cover this scale | $0 |
+| Resend, Sentry | Free tiers cover this scale | $0 |
 | Domain name | ~$15/year | ~$1 |
-| **Total** | | **~$35–70/month** |
+| **Total** | | **~$35–75/month** |
 
-At 10x the content (100,000 photos, 15,000 video minutes), the estimate rises to roughly $100–150/month, driven mostly by video storage and database size. Vercel's free Hobby plan could be used during development but is limited to non-commercial use; Pro is recommended for launch for its usage limits and support.
+At 10x the content (100,000 photos, 15,000 video minutes), the estimate rises to roughly $100–150/month, driven mostly by video storage and database size. Railway's $5 Hobby plan is fine during development; Pro is recommended for launch (larger volume limits, more replicas, and it turns on scheduled database backups by default).
 
-Sources: [Mux pricing](https://www.mux.com/pricing), [Cloudflare R2 pricing](https://developers.cloudflare.com/r2/pricing/), [Cloudflare Stream pricing](https://developers.cloudflare.com/stream/pricing/), [Clerk pricing](https://clerk.com/pricing), [Neon pricing](https://neon.com/pricing), [Vercel Pro plan](https://vercel.com/docs/plans/pro-plan).
+Sources: [Mux pricing](https://www.mux.com/pricing), [Cloudflare R2 pricing](https://developers.cloudflare.com/r2/pricing/), [Cloudflare Stream pricing](https://developers.cloudflare.com/stream/pricing/), [Clerk pricing](https://clerk.com/pricing), [Railway pricing](https://docs.railway.com/pricing/plans), [Railway point-in-time recovery](https://docs.railway.com/volumes/point-in-time-recovery), [Railway backups](https://docs.railway.com/volumes/backups), [Railway PgBouncer](https://docs.railway.com/databases/postgresql-pgbouncer).
 
 ## 11. Phased roadmap
 
@@ -251,7 +254,7 @@ Each phase ends with something usable. Multi-school support is designed in from 
 
 **Phase 0: Foundations (1–2 weeks)**
 - Repo structure, TypeScript, lint/format, CI on every pull request.
-- Vercel project with preview deployments; Neon database with migrations; Clerk dev instance; R2 buckets; Mux and Inngest accounts.
+- Railway project with web, worker, and Postgres services; PR environments; point-in-time recovery enabled; migrations; Clerk dev instance; R2 buckets; Mux account.
 - Schema for schools, users, memberships, eras; RLS policies; cross-tenant test suite.
 - Sentry and spend alerts.
 
@@ -285,7 +288,7 @@ Durations assume one experienced developer (or an AI-assisted developer working 
 
 1. **Enrollment model** (A1): invite-or-request with approval, as proposed?
 2. **Video limits** (A3): 4 GB per file cap OK? Any need for full-game film?
-3. **Budget and hosting** (A4): is ~$35–70/month at launch acceptable, and is the managed-services stack (Vercel, Neon, Clerk, R2, Mux) approved?
+3. **Budget and hosting** (A4): is ~$35–75/month at launch acceptable? (Hosting on Railway was confirmed by Steve on 2026-12-10; Clerk, R2, and Mux still to approve.)
 4. **Name and domain:** is "TeamSpace" the public name, and should we register a domain now?
 5. **College relationship:** independent alumni site, or coordinate with Hastings College alumni relations (affects use of name/logo)?
 6. **First admins:** who besides Steve will moderate Hastings College?
