@@ -1,0 +1,302 @@
+# TeamSpace: Architecture and Plan
+
+**Status:** Draft for review (v0.1, 2026-12-10)
+**Owner:** Steve
+**Purpose:** Define how TeamSpace is built before any code is written: data model, access rules, sign-in and enrollment, media handling, technology stack, costs, and a phased roadmap.
+
+---
+
+## 1. What we are building
+
+TeamSpace is a private web app where alumni of a school, starting with Hastings College football players, can find each other again and share photos and videos from their playing days and since.
+
+**Day one:** one school (Hastings College), one group of teammates, a shared gallery that members can upload to, browse, and download from.
+
+**Long term:**
+- **Eras** within a school, such as "Football 1976–1981". Members belong to one or more eras.
+- **Multiple schools.** Every school is a separate, walled-off community.
+- **Visibility rule:** within a school, every member sees content from *every* era. Between schools, nothing is visible.
+
+That visibility rule is the most important architectural constraint. In software terms, each school is a **tenant**, and TeamSpace is a **multi-tenant** application. Section 4 explains how isolation is enforced.
+
+## 2. Assumptions (please correct any that are wrong)
+
+These are stated so the design has something concrete to aim at. Each one is easy to revisit.
+
+| # | Assumption | Why it matters |
+|---|---|---|
+| A1 | **Enrollment is invite-or-request with approval.** Members can invite teammates directly. Anyone can also ask to join, and a school admin (or an existing member who vouches) approves them. No open sign-up. | Content is personal (old team photos, faces, names). We want a closed community without making growth depend on one admin. |
+| A2 | **Scale at launch:** 50–300 members, a few thousand photos, a few hundred videos in year one. | Sizes the database and storage. The design comfortably handles 100x this. |
+| A3 | **Videos are mostly clips** (phone video, digitized VHS/film), typically under 10 minutes, with a hard cap of about 4 GB per file. Full-game film is allowed but rare. | Drives the upload method and video costs. |
+| A4 | **Budget ceiling around $100/month** at launch scale, with no strong cloud preference. | Favors managed services with low fixed fees over running our own servers. |
+| A5 | **Web first, phone friendly.** A responsive website that works well on phones. Native iOS/Android apps are not in scope, but nothing here prevents them later. | Many uploads will come from phones. |
+| A6 | Steve is the first **platform admin**; Hastings College gets one or two **school admins**. | Defines the starting roles. |
+
+## 3. Architecture at a glance
+
+```
+                ┌───────────────────────────────────────────┐
+  Browser /     │  Web app (Next.js on Vercel)              │
+  phone   ─────▶│   - Pages (gallery, upload, members)      │
+                │   - Server-side API (all access checks)   │
+                └──────┬──────────┬──────────┬──────────────┘
+                       │          │          │
+          sign-in      │          │ data     │ "may I upload/view?"
+          ┌────────────▼───┐  ┌───▼──────┐  ┌▼────────────────────┐
+          │ Clerk          │  │ Postgres │  │ Signed, short-lived │
+          │ (identity only)│  │ (Neon)   │  │ URLs                │
+          └────────────────┘  └──────────┘  └──┬───────────────┬──┘
+                                               │               │
+                                   ┌───────────▼───┐   ┌───────▼────────┐
+                                   │ Cloudflare R2 │──▶│ Mux (video     │
+                                   │ (originals,   │   │ streaming)     │
+                                   │ photos, thumbs)│  └────────────────┘
+                                   └───────────────┘
+                 Background jobs (Inngest): thumbnails, send to Mux, emails (Resend)
+```
+
+The key ideas:
+
+1. **The web app is the only gatekeeper.** Every request for data or media goes through our server code, which checks "is this person an active member of this school?" before doing anything.
+2. **Files never pass through our servers.** The browser uploads directly to storage using a one-time, signed upload link, and views/downloads through short-lived signed links. This keeps the app fast and cheap no matter how large the files are.
+3. **We own the membership and permission data.** The sign-in vendor (Clerk) only answers "who is this person?" Everything about *which schools and eras they belong to and what they can do* lives in our own database. That keeps us free to change sign-in vendors later and avoids vendor limits (Clerk's free plan, for example, caps its built-in "organizations" at 20 members, so we deliberately don't use that feature for schools).
+4. **The original file is always kept.** Every upload is stored at full quality in our own storage. Video streaming copies are made from it. Downloads give back the original.
+
+## 4. Tenancy and access rules
+
+### 4.1 Rules in plain language
+
+| Who | Can see | Can do |
+|---|---|---|
+| Visitor (not signed in) | Landing page, "request to join" form | Nothing else |
+| Signed in, but not a member of a school | Their own pending requests | Wait for approval |
+| **Member** of a school | All media, albums, and member profiles in *that school*, across all eras | Upload, download, comment, invite, edit/delete their own uploads |
+| **Moderator** of a school | Same as member | Approve join requests, hide/remove any content in the school |
+| **School admin** | Same as member | Everything a moderator can, plus manage eras, roles, school settings |
+| **Platform admin** (Steve) | Everything, for support | Create schools, appoint school admins |
+
+A person can belong to more than one school (for example, someone who transferred). Each membership is separate, and the app always works "inside" one school at a time, so content from two schools is never mixed on screen.
+
+### 4.2 How isolation is enforced (defense in depth)
+
+Relying on every developer remembering to add "where school = X" to every query is the most common way multi-tenant apps leak data. We use three layers so that one mistake does not become a breach:
+
+1. **Every tenant-owned row carries a `school_id`.** Media, albums, comments, invitations all record which school they belong to.
+2. **Application layer:** a single data-access module resolves the current user's active membership for the school being viewed and refuses to run otherwise. Page code never queries tables directly.
+3. **Database layer, Postgres Row-Level Security (RLS):** the database itself filters every query to the schools the current user is an active member of. Even a buggy query physically cannot return another school's rows. The app sets the current user on each database transaction; RLS policies do the rest.
+4. **Media layer:** files are stored under keys that start with the school's ID (`schools/{school_id}/...`), the bucket is private, and signed links are only minted after the checks above pass. Links expire in minutes, so a forwarded link stops working quickly.
+
+Automated tests will include a "cross-tenant" suite that creates two schools and asserts that nothing from one is reachable from the other, through every API.
+
+## 5. Data model
+
+Plain-language version first, then the table sketch.
+
+- A **school** is a tenant (Hastings College).
+- An **era** belongs to a school and has a name and year range (Football 1976–1981). Eras can overlap.
+- A **user** is a person with a login. A **membership** links a user to a school with a role and a status (pending, active, suspended).
+- A membership can be linked to one or more eras ("I played 1977–1980").
+- A **media item** (photo or video) belongs to a school, was uploaded by a user, and can be tagged with eras, a year, an album, and the people in it.
+- **Albums** group media (for example, "1979 Homecoming").
+- **Invitations** and **join requests** drive enrollment.
+- An **audit log** records sensitive actions (approvals, role changes, deletions).
+
+```
+schools          (id, name, slug, status, settings, created_at)
+eras             (id, school_id, name, start_year, end_year, description)
+users            (id, auth_provider_id, display_name, email, avatar_key, created_at)
+memberships      (id, school_id, user_id, role[member|moderator|admin],
+                  status[pending|active|suspended], approved_by, joined_at)
+membership_eras  (membership_id, era_id, years_text, position)
+invitations      (id, school_id, email, invited_by, era_id?, token_hash,
+                  expires_at, accepted_at)
+join_requests    (id, school_id, user_id, message, claimed_eras, vouched_by?,
+                  status, decided_by, decided_at)
+albums           (id, school_id, title, description, cover_media_id, created_by)
+media_items      (id, school_id, uploader_id, kind[photo|video],
+                  status[uploading|processing|ready|failed|removed],
+                  original_key, original_filename, content_type, size_bytes,
+                  width, height, duration_s, taken_at, taken_year, caption,
+                  thumb_key, display_key, mux_asset_id, mux_playback_id,
+                  checksum_sha256, created_at, removed_at, removed_by)
+media_eras       (media_id, era_id)
+album_media      (album_id, media_id, position)
+person_tags      (media_id, user_id | free_text_name, tagged_by)
+comments         (id, school_id, media_id, author_id, body, created_at, removed_at)
+audit_log        (id, school_id?, actor_id, action, target_type, target_id,
+                  details_json, created_at)
+```
+
+Notes:
+- **Soft delete.** Removing content marks it `removed` and hides it; actual file deletion happens after a grace period (for example 30 days) so mistakes can be undone.
+- **People tags can be free text** ("Coach Smith") because many people in old photos won't be members. A free-text tag can later be linked to a real member.
+- **`taken_year`** matters more than exact dates for decades-old photos, so it's a first-class field.
+- **Checksums** let us detect duplicate uploads of the same scan.
+
+## 6. Sign-in and enrollment
+
+### 6.1 Sign-in
+
+**Clerk** handles identity: email + one-time code or magic link (no passwords to forget, which suits an older audience), plus optional "Sign in with Google/Apple". Clerk manages sessions, account recovery, and bot protection. We store only Clerk's user ID and basic profile in our `users` table.
+
+Why a managed identity provider rather than building our own: sign-in is security-critical and full of edge cases (account recovery, session theft, brute-force attempts). A specialist does it better than we would, and because we keep permissions in our own database, we could replace Clerk later with moderate effort.
+
+### 6.2 Enrollment flows
+
+**Invite (fastest path):**
+1. A member enters a teammate's email (and optionally their era).
+2. The system emails a single-use invite link (expires in 14 days).
+3. The teammate signs in through the link and lands as an **active** member.
+
+**Request to join (for people nobody has invited yet):**
+1. Someone visits the school's page, signs in, and fills in "I played 1978–1981, position, a note."
+2. The request appears in a queue for moderators and admins, who get an email.
+3. A moderator approves or declines. Approval emails the person and activates the membership.
+4. Optional later enhancement: two existing members from the same era can vouch, which auto-approves.
+
+Settings per school decide whether members can invite directly or only nominate (admin approves). Default: members can invite directly.
+
+## 7. Photos and video
+
+### 7.1 Upload
+
+1. The browser asks our server for permission to upload ("I'm adding a 2 GB video to Hastings College").
+2. The server checks membership, creates a `media_items` row in `uploading` state, and returns a **signed upload link** for that one file.
+3. The browser uploads straight to Cloudflare R2. Large files go up in chunks (multipart), so a dropped connection resumes instead of restarting. Upload progress is shown.
+4. The browser tells the server it's done; the server verifies the file exists and its size, then marks it `processing` and queues a background job.
+
+### 7.2 Processing (background jobs)
+
+- **Photos:** generate a thumbnail (~400 px) and a display version (~2000 px), both in a modern compressed format, plus read the photo's embedded date when present. Originals are untouched. Phone photos in HEIC format are converted for display.
+- **Videos:** hand Mux a short-lived link to the original in R2. Mux makes streaming versions at several quality levels and a poster image, then notifies us via webhook, and the item becomes `ready`.
+- Failures retry automatically, then mark the item `failed` and tell the uploader.
+
+### 7.3 Viewing and downloading
+
+- **Gallery** shows thumbnails, filterable by era, year, album, and person, with infinite scroll.
+- **Photos** open the display version; **Download** gives the original via a signed link that expires in minutes.
+- **Videos** play through Mux's player with adaptive streaming (quality adjusts to the viewer's connection). Playback uses signed tokens, so a copied video URL doesn't work for outsiders. **Download** gives the original file from R2.
+- **Bulk download** (for example, a whole album as a zip) is a phase 2 feature, built as a background job that emails a link when ready.
+
+### 7.4 Why these storage choices
+
+- **Cloudflare R2** for files: S3-compatible (so code and tools are portable to AWS or others), and **no charge for downloads (egress)**. Egress is the cost that usually surprises photo/video sites; on AWS S3 it is roughly $0.09/GB, on R2 it's free.
+- **Mux** for video streaming: turning raw video into smooth playback on every device is genuinely hard (formats, bitrates, phones, slow connections). Mux does it as a service, has signed playback, and its pricing fits a small community (basic encoding is free and the first 100,000 viewing minutes each month are free). Cloudflare Stream is a close alternative and could be swapped in, because originals live in our own R2 bucket.
+
+## 8. Recommended stack
+
+| Layer | Choice | Why | Swap-out path |
+|---|---|---|---|
+| Language | **TypeScript** everywhere | One language for front and back end; types catch errors early; largest hiring/help pool. | n/a |
+| Web framework | **Next.js** (React) | Pages and server API in one project; mature; first-class on Vercel. | Runs on any Node host or in a container. |
+| Hosting | **Vercel** | Zero server management, automatic preview site for every change, global CDN. | Container on AWS/Fly/Render. |
+| Database | **PostgreSQL on Neon** | Postgres is the most robust general database and supports Row-Level Security. Neon adds automatic backups with point-in-time restore and instant "branches" for test copies. | Any managed Postgres (AWS RDS, Supabase) via standard dump/restore. |
+| Database access | **Drizzle ORM** + SQL migrations | Typed queries, migrations checked into Git so every schema change is reviewed. | Plain SQL. |
+| Identity | **Clerk** | Passwordless email codes, social login, session security, admin dashboard. | Auth.js, WorkOS, Cognito; our permissions don't depend on it. |
+| File storage | **Cloudflare R2** | Free egress, S3 API. | AWS S3 or Backblaze B2. |
+| Video | **Mux** | Adaptive streaming, signed playback, generous free viewing minutes. | Cloudflare Stream; originals are ours. |
+| Background jobs | **Inngest** | Reliable retries and scheduling for thumbnailing, video hand-off, emails, cleanup, without running a queue server. | Trigger.dev, or a queue on AWS. |
+| Email | **Resend** | Invites and notifications; simple API; good deliverability. | Postmark, SES. |
+| Error tracking | **Sentry** | See and fix errors users hit. | Any APM. |
+| Code & CI | **GitHub + GitHub Actions** | Tests, type checks, and lint on every pull request; nothing merges red. | n/a |
+
+### 8.1 Environments
+
+- **Local:** each developer's machine, against a Neon branch.
+- **Preview:** every pull request gets its own live URL and its own database branch, so changes can be clicked through before merging.
+- **Production:** `main` branch only, deployed automatically after checks pass.
+
+Secrets (API keys) live in Vercel's encrypted environment settings, never in the repo.
+
+### 8.2 Alternatives considered
+
+- **Supabase (all-in-one: Postgres + auth + storage).** Fewer vendors and RLS built in. Rejected as the primary choice because its storage charges for egress and it couples identity, data, and files to one vendor. A reasonable "simpler" option if vendor count becomes a concern.
+- **AWS end-to-end (Cognito, RDS, S3, MediaConvert, CloudFront).** Most control and enterprise-familiar, but much more setup and operations work, a higher fixed monthly floor, and paid egress. Worth revisiting only at large scale.
+- **Self-hosting video (ffmpeg + HLS ourselves).** Cheapest per minute at scale but a significant engineering and support burden. Not worth it at this size.
+
+## 9. Security, privacy, and operations
+
+- **Private by default.** No public pages show member content. Media links are signed and expire.
+- **Least data.** We store names, emails, optional profile details. No passwords (Clerk handles sign-in).
+- **Uploads are validated:** allowed types only (images, video), size caps, and files are never executed or served as web pages.
+- **Location data:** phone photos often embed GPS coordinates. We strip location from display versions by default; originals keep it only if the uploader opts in.
+- **Moderation:** report button, moderator "hide" action, audit log of removals.
+- **Takedown and consent:** any member can request removal of a photo they appear in; moderators act on it. Terms of use and a privacy notice before launch.
+- **Branding:** using the Hastings College name or logo should be cleared with the college (or the app should present itself as an independent alumni community).
+- **Backups:** Neon point-in-time restore for the database; a nightly job copies new originals to a second provider (for example Backblaze B2) so a single vendor problem or a bad bulk delete can't lose irreplaceable media. (Phase 2.)
+- **Monitoring:** Sentry for errors, uptime checks, spend alerts on every paid service.
+
+## 10. Cost estimate (December 2026 list prices)
+
+Assumes launch scale from A2: about 200 members, 10,000 photos (~5 MB each, ~50 GB), 500 videos averaging 3 minutes (1,500 minutes stored, ~100 GB originals), 20,000 minutes watched per month.
+
+| Service | Pricing basis | Est. monthly |
+|---|---|---|
+| Vercel Pro | $20/month platform fee incl. $20 usage credit | $20 |
+| Neon Launch | $0.106 per compute-hour + $0.35/GB-month; scales to zero when idle | $5–15 |
+| Clerk | Free up to 50,000 monthly users; Pro ($25) adds multi-factor auth | $0–25 |
+| Cloudflare R2 | ~$0.0185/GB-month (first 10 GB free), downloads free | ~$3 |
+| Mux | Storage $0.003/min/month; first 100,000 viewing minutes free; basic encoding free | ~$5 |
+| Inngest, Resend, Sentry | Free tiers cover this scale | $0 |
+| Domain name | ~$15/year | ~$1 |
+| **Total** | | **~$35–70/month** |
+
+At 10x the content (100,000 photos, 15,000 video minutes), the estimate rises to roughly $100–150/month, driven mostly by video storage and database size. Vercel's free Hobby plan could be used during development but is limited to non-commercial use; Pro is recommended for launch for its usage limits and support.
+
+Sources: [Mux pricing](https://www.mux.com/pricing), [Cloudflare R2 pricing](https://developers.cloudflare.com/r2/pricing/), [Cloudflare Stream pricing](https://developers.cloudflare.com/stream/pricing/), [Clerk pricing](https://clerk.com/pricing), [Neon pricing](https://neon.com/pricing), [Vercel Pro plan](https://vercel.com/docs/plans/pro-plan).
+
+## 11. Phased roadmap
+
+Each phase ends with something usable. Multi-school support is designed in from day one (every table has `school_id`, RLS is on), even though only one school exists at first; retrofitting tenancy later is far more expensive than building it in.
+
+**Phase 0: Foundations (1–2 weeks)**
+- Repo structure, TypeScript, lint/format, CI on every pull request.
+- Vercel project with preview deployments; Neon database with migrations; Clerk dev instance; R2 buckets; Mux and Inngest accounts.
+- Schema for schools, users, memberships, eras; RLS policies; cross-tenant test suite.
+- Sentry and spend alerts.
+
+**Phase 1: MVP for Hastings College football (3–5 weeks)**
+- Sign-in, invites, request-to-join with moderator approval.
+- Member profiles with era(s) and years.
+- Photo and video upload (multipart, resumable), processing, gallery with filters by era and year, photo viewer, video player, single-item download.
+- Edit/delete own uploads; moderator hide/remove; audit log.
+- Terms and privacy pages. Invite a pilot group of 10–20 teammates.
+
+**Phase 2: Community features (3–4 weeks)**
+- Albums, people tagging, comments, "new uploads" email digest.
+- Bulk album download, duplicate detection, HEIC handling polish.
+- Backup copy of originals to a second provider.
+- Vouching-based auto-approval.
+
+**Phase 3: Multiple eras and schools (3–4 weeks)**
+- Platform admin console: create a school, appoint admins, set eras.
+- School switcher for people in more than one school; per-school landing page and branding.
+- Per-school settings (who can invite, upload limits).
+- Optional: each school at its own address (`hastings.teamspace.app`).
+
+**Phase 4: Polish and growth**
+- Installable phone app experience (PWA), better mobile upload from camera roll.
+- Search by caption and people; "on this day" memories.
+- Usage dashboards for admins.
+
+Durations assume one experienced developer (or an AI-assisted developer working with review) and are rough.
+
+## 12. Decisions needed from Steve
+
+1. **Enrollment model** (A1): invite-or-request with approval, as proposed?
+2. **Video limits** (A3): 4 GB per file cap OK? Any need for full-game film?
+3. **Budget and hosting** (A4): is ~$35–70/month at launch acceptable, and is the managed-services stack (Vercel, Neon, Clerk, R2, Mux) approved?
+4. **Name and domain:** is "TeamSpace" the public name, and should we register a domain now?
+5. **College relationship:** independent alumni site, or coordinate with Hastings College alumni relations (affects use of name/logo)?
+6. **First admins:** who besides Steve will moderate Hastings College?
+
+## 13. Glossary
+
+- **Tenant:** a customer whose data must be kept separate; here, a school.
+- **Row-Level Security (RLS):** a database feature that filters rows by who is asking, enforced inside the database.
+- **Signed URL:** a link that includes a cryptographic signature and expiry time, granting temporary access to one file.
+- **Egress:** data sent out of a cloud provider to users (downloads, viewing); often billed per GB.
+- **Adaptive streaming:** video delivered in several qualities, with the player switching automatically to match the viewer's connection.
+- **Multipart upload:** sending a large file in chunks that can be retried individually.
+- **Webhook:** a service calling our app to say something finished (for example, "video ready").
+- **Preview deployment:** a temporary live copy of the site built from a pull request, for review before merging.
