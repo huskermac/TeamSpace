@@ -35,7 +35,7 @@ These are stated so the design has something concrete to aim at. Each one is eas
 ## 3. Architecture at a glance
 
 ```
-                ┌──────────────── Railway project ─────────────────┐
+                ┌──────────────── Railway project ──────────────────┐
   Browser /     │  Web app (Next.js)       Worker (background jobs) │
   phone   ─────▶│   - Pages, server API     - thumbnails            │
                 │   - all access checks     - hand videos to Mux    │
