@@ -69,9 +69,10 @@ value per environment.
 | `NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY`  | web            | Clerk public key (also baked into the browser code at build time)                            | dev + staging: Clerk development instance. prod: Clerk production instance.                |
 | `CLERK_SECRET_KEY`                   | web            | Clerk server key                                                                             | Same split as above                                                                        |
 | `CLERK_WEBHOOK_SIGNING_SECRET`       | web            | Verifies Clerk's webhook calls                                                               | One per webhook endpoint (staging, prod). Not needed in dev.                               |
-| `NEXT_PUBLIC_CLERK_SIGN_IN_URL`      | web            | `/sign-in`                                                                                   | Same everywhere                                                                            |
-| `NEXT_PUBLIC_CLERK_SIGN_UP_URL`      | web            | `/sign-up`                                                                                   | Same everywhere                                                                            |
 | `PLATFORM_ADMIN_EMAILS`              | worker         | Emails that become admins on first sign-in, comma separated                                  | Usually the same                                                                           |
+
+Sign-in and sign-up page addresses are fixed in code (`src/app/layout.tsx`, `src/proxy.ts`), not
+settings, so they cannot differ between environments by mistake.
 
 The web and worker services receive the same set; each ignores what it does not use. Keeping one
 list per environment is simpler and less error-prone than per-service folders, and both services are

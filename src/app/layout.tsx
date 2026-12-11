@@ -14,7 +14,15 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
   return (
     <html lang="en">
       <body>
-        <ClerkProvider>
+        {/* Fixed, non-secret routing lives here in code (reviewed, identical in every
+            environment) rather than in environment variables. */}
+        <ClerkProvider
+          signInUrl="/sign-in"
+          signUpUrl="/sign-up"
+          signInFallbackRedirectUrl="/home"
+          signUpFallbackRedirectUrl="/home"
+          afterSignOutUrl="/"
+        >
           <header className="site-header">
             <Link href="/" className="brand">
               TeamSpace

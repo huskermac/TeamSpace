@@ -36,16 +36,15 @@ Result: nothing reaches production without review and every check, including the
 4. In **Development** only, also add
    `DATABASE_URL` = `postgres://postgres:postgres@localhost:5432/teamspace` (the local database a
    developer runs; not a real secret).
-5. Add these two plain settings to all three environments:
-   `NEXT_PUBLIC_CLERK_SIGN_IN_URL` = `/sign-in` and `NEXT_PUBLIC_CLERK_SIGN_UP_URL` = `/sign-up`.
 
 The full list with explanations is the catalogue in [secrets.md](secrets.md).
 
 ## 3. Clerk: sign-in
 
-1. Sign up at clerk.com and **create an application** named `TeamSpace`.
-2. Sign-in options: turn on **Email** with **verification code** (one-time code by email; no
-   passwords to forget). Turn **Password off**. Optionally turn on **Google** and **Apple**.
+1. Sign up at clerk.com and **create an application** named `TeamSpace` (done:
+   `app_3NKf0F27L8H1WycIAN8rOlt6hMc`).
+2. Sign-in options: **Email** with **verification code** (no passwords to forget), plus **Google**
+   and **Apple**. Password off. First and last name required, so teammates recognise each other.
 3. Open **API keys**. Copy each into Infisical, in **Development**, **Staging** and **Production**:
    - `NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY` (starts `pk_test_`)
    - `CLERK_SECRET_KEY` (starts `sk_test_`)
