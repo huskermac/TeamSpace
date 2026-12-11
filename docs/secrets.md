@@ -1,5 +1,8 @@
 # Secrets and configuration
 
+Infisical project ID: `d7e7b3f2-f6d2-4a7f-b662-74e8ec79439c` (not a secret; it grants nothing
+without an Infisical login that has access to the project).
+
 **Infisical is the single source of truth for every secret.** Nobody keeps keys in files, chat
 messages, or Railway's variable screens. Infisical pushes them to Railway automatically, and
 developers' machines read them from Infisical when a command starts.
@@ -22,7 +25,8 @@ developers' machines read them from Infisical when a command starts.
 ```
 
 - **Development (`dev`)**: used on developers' own computers. Local database, Clerk development
-  keys. Read by the Infisical CLI (`npm run dev` runs `infisical run --env=dev -- next dev`).
+  keys. Read by the Infisical CLI: `npm run dev` runs `next dev` through
+  `scripts/with-secrets.mjs`, which calls `infisical run` for the TeamSpace project.
 - **Staging (`staging`)**: synced to Railway's `staging` environment. Railway's pull-request
   preview environments are copies of staging, so every PR preview gets staging's keys, never
   production's.

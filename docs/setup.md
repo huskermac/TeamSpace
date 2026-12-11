@@ -160,8 +160,7 @@ Requires Docker, Node.js 22+, and the Infisical CLI (`npm install -g @infisical/
 Infisical's install docs).
 
 ```bash
-infisical login              # opens the browser to sign in to Infisical
-infisical init               # choose the TeamSpace project; writes .infisical.yaml (safe to commit)
+infisical login              # one time: opens the browser to sign in to Infisical
 docker compose up -d         # local Postgres 17
 npm ci
 npm run db:migrate && npm run db:seed
@@ -170,6 +169,8 @@ npm run dev:worker           # background worker, in a second terminal
 npm test                     # tests (no secrets needed; uses a local teamspace_test database)
 ```
 
-Every `npm run` command that needs secrets wraps itself in `infisical run --env=dev`, which fetches
-the Development secrets into that process only. Nothing is written to disk, and there are no `.env`
-files to share or leak.
+Every `npm run` command that needs secrets goes through `scripts/with-secrets.mjs`, which runs
+`infisical run` against the TeamSpace project (its ID is in that file) and the Development
+environment. Secrets go into that process only. Nothing is written to disk, and there are no `.env`
+files to share or leak. To point a command at another environment, set `INFISICAL_ENV`, for example
+`INFISICAL_ENV=staging`. Your Infisical login must have access to that environment.

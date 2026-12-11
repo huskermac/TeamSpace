@@ -3,8 +3,8 @@
   "version": "0.1.0",
   "private": true,
   "scripts": {
-    "dev": "infisical run --env=dev -- next dev",
-    "dev:worker": "infisical run --env=dev -- tsx watch src/worker/index.ts",
+    "dev": "node scripts/with-secrets.mjs next dev",
+    "dev:worker": "node scripts/with-secrets.mjs tsx watch src/worker/index.ts",
     "build": "next build && npm run build:node",
     "build:node": "node scripts/build-node.mjs",
     "start": "node .next/standalone/server.js",
@@ -16,9 +16,9 @@
     "test": "vitest run",
     "test:watch": "vitest",
     "db:generate": "drizzle-kit generate",
-    "db:migrate": "infisical run --env=dev -- tsx scripts/migrate.ts",
-    "db:seed": "infisical run --env=dev -- tsx scripts/seed.ts",
-    "admin:grant": "infisical run --env=dev -- tsx scripts/grant-admin.ts",
+    "db:migrate": "node scripts/with-secrets.mjs tsx scripts/migrate.ts",
+    "db:seed": "node scripts/with-secrets.mjs tsx scripts/seed.ts",
+    "admin:grant": "node scripts/with-secrets.mjs tsx scripts/grant-admin.ts",
     "db:check": "drizzle-kit check && drizzle-kit generate && git diff --exit-code -- drizzle"
   },
   "dependencies": {
