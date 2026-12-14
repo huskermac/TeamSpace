@@ -19,7 +19,7 @@ import { defineRailway, github, postgres, project, service } from "railway/iac";
 
 /** Where the services and the database run. Keep them together: the app talks to the database
  * over Railway's private network, which only stays fast within one region. */
-const REGION = "asia-southeast1-eqsg3a";
+const REGION = "us-east4-eqdc4a"; // US East (Virginia), chosen by Steve 2026-12-14
 
 /** Files whose change should rebuild the background worker (it ignores pages and styles). */
 const WORKER_WATCH = [
