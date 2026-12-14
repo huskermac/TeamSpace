@@ -97,5 +97,6 @@ ours.
 2. Paste it into the right Infisical environment.
 3. Auto-sync pushes it to Railway, which redeploys. Check the deploy succeeded.
 
-`APP_DB_PASSWORD` rotates the same way: the deploy step sets the database login's password to the
-new value before the new version starts.
+`APP_DB_PASSWORD` rotates the same way: the web service's deploy step sets the database login's
+password to the new value before the new version starts (the worker's deploy step leaves it alone).
+A value shorter than 16 characters fails the deploy, and the old version keeps running.

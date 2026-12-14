@@ -45,6 +45,7 @@
     "eslint-config-next": "16.5.1",
     "eslint-config-prettier": "^10.2.0",
     "prettier": "^3.10.2",
+    "railway": "3.22.1",
     "tsx": "^4.23.15",
     "typescript": "^5",
     "vitest": "^5.1.2"
