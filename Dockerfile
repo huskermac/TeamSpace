@@ -1,7 +1,8 @@
 # One image for both Railway services:
 #   web    -> node server.js        (default CMD)
-#   worker -> node dist/worker.mjs  (start command set in railway/worker.json)
-# Both run `node dist/release.mjs` (migrations + first school) as their pre-deploy step.
+#   worker -> node dist/worker.mjs  (start command set in .railway/railway.ts)
+# Both run `node dist/release.mjs` (migrations + first school) as their pre-deploy step;
+# the worker adds --skip-app-password.
 
 FROM node:24-bookworm-slim AS base
 ENV NEXT_TELEMETRY_DISABLED=1

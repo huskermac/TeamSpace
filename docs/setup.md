@@ -59,8 +59,11 @@ Railway picks up the change automatically.
 1. **New Project → Deploy from GitHub repo →** `huskermac/TeamSpace`. Rename the service `web`.
 2. **+ Create → Database → PostgreSQL**. Keep the name `Postgres`.
 3. **+ Create → GitHub Repo →** the same repo again. Rename this service `worker`.
-4. Point each service at its config file: service **Settings → Config-as-code → Railway config
-   file**: `web` → `/railway/web.json`; `worker` → `/railway/worker.json`. These set the build,
+4. Apply the service settings from the repo instead of clicking them in: Railway's older
+   per-service "Config-as-code" files are deprecated, and new services cannot use them. The
+   settings live in `.railway/railway.ts`. From a computer with the Railway CLI (5.42.1 or newer),
+   in the repo folder: `railway link` (choose the environment), `railway config plan` to see what
+   would change, then `railway config apply` and confirm. Repeat for each environment. These set the build,
    start command, health check, and the pre-deploy step that prepares the database.
 5. In **both** `web` and `worker`, open **Variables** and add exactly one variable:
 
