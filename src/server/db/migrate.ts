@@ -24,8 +24,18 @@ export type MigrateOptions = {
   log?: (msg: string) => void;
 };
 
+/** Same rule the web app applies when it reads APP_DB_PASSWORD (src/server/env.ts). */
+export const MIN_APP_DB_PASSWORD_LENGTH = 16;
+
 export async function migrateDatabase(opts: MigrateOptions): Promise<void> {
   const log = opts.log ?? ((m: string) => console.log(`[migrate] ${m}`));
+  // Refuse a password the web app would reject, before touching the database, so the deploy
+  // fails loudly and Railway keeps the old version running.
+  if (opts.appDbPassword !== undefined && opts.appDbPassword.length < MIN_APP_DB_PASSWORD_LENGTH) {
+    throw new Error(
+      `APP_DB_PASSWORD must be at least ${MIN_APP_DB_PASSWORD_LENGTH} characters; refusing to set it`,
+    );
+  }
   const client = new Client({
     connectionString: opts.databaseUrl,
     application_name: "teamspace-migrate",

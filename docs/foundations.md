@@ -17,7 +17,8 @@ start command (`railway/web.json`, `railway/worker.json`). Before Railway starts
 either, it runs `node dist/release.mjs`, which:
 
 1. applies any new database migrations (`drizzle/*.sql`),
-2. sets the password of the restricted database role the web app uses,
+2. sets the password of the restricted database role the web app uses (web only: the worker runs
+   it with `--skip-app-password`, so two deploys can never overwrite each other's password),
 3. installs or upgrades the job-queue tables and creates the queues,
 4. makes sure the first school (Hastings College, era "Football 1976–1981") exists.
 

@@ -14,7 +14,7 @@
   },
   "deploy": {
     "startCommand": "node dist/worker.mjs",
-    "preDeployCommand": ["node dist/release.mjs"],
+    "preDeployCommand": ["node dist/release.mjs --skip-app-password"],
     "restartPolicyType": "ALWAYS",
     "drainingSeconds": 30
   }
