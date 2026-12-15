@@ -12,6 +12,8 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import {
   auditLog,
   eras,
+  invitations,
+  joinRequests,
   membershipEras,
   memberships,
   schools,
@@ -22,6 +24,7 @@ import {
   as,
   closePools,
   expectDbError,
+  invite,
   join,
   makeSchool,
   makeUser,
@@ -403,5 +406,203 @@ describe("audit log", () => {
         .where(and(eq(auditLog.schoolId, A.school.id))),
     );
     expect(forCarl).toEqual([]);
+  });
+});
+
+describe("invitations across schools", () => {
+  it("an admin of A cannot create an invitation in B, even naming themselves", async () => {
+    await expectDbError(invite(amy.id, B.school.id), /row-level security/);
+  });
+
+  it("nobody can create an invitation in someone else's name", async () => {
+    await expectDbError(
+      as(alice.id, (tx) =>
+        tx.insert(invitations).values({
+          schoolId: A.school.id,
+          channel: "share_link",
+          invitedBy: amy.id,
+          tokenHash: `forged-${Math.random()}`,
+          expiresAt: new Date(Date.now() + 86_400_000),
+        }),
+      ),
+      /row-level security/,
+    );
+  });
+
+  it("an invitation cannot be created already accepted, or with a long life", async () => {
+    await expectDbError(
+      as(alice.id, (tx) =>
+        tx.insert(invitations).values({
+          schoolId: A.school.id,
+          channel: "share_link",
+          invitedBy: alice.id,
+          tokenHash: `pre-accepted-${Math.random()}`,
+          status: "accepted",
+          expiresAt: new Date(Date.now() + 86_400_000),
+        }),
+      ),
+      /row-level security/,
+    );
+    await expectDbError(
+      as(alice.id, (tx) =>
+        tx.insert(invitations).values({
+          schoolId: A.school.id,
+          channel: "share_link",
+          invitedBy: alice.id,
+          tokenHash: `long-${Math.random()}`,
+          expiresAt: new Date(Date.now() + 365 * 86_400_000),
+        }),
+      ),
+      /row-level security/,
+    );
+  });
+
+  it("pending and suspended members cannot invite", async () => {
+    // Fresh users: earlier tests approve Carl.
+    const pending = await makeUser("PendingInviter");
+    const suspended = await makeUser("SuspendedInviter");
+    await join(pending.id, A.school.id, "member", "pending");
+    await join(suspended.id, A.school.id, "member", "suspended");
+    await expectDbError(invite(pending.id, A.school.id), /row-level security/);
+    await expectDbError(invite(suspended.id, A.school.id), /row-level security/);
+  });
+
+  it("an invitation cannot point at another school's era", async () => {
+    await expectDbError(invite(alice.id, A.school.id, { eraId: B.era.id }), /foreign key/);
+  });
+
+  it("invitations are visible to their sender and A's moderators, never to B", async () => {
+    const inv = await invite(alice.id, A.school.id);
+    const seen = async (userId: string) =>
+      (await as(userId, (tx) => tx.select().from(invitations).where(eq(invitations.id, inv.id))))
+        .length;
+    expect(await seen(alice.id)).toBe(1);
+    expect(await seen(mo.id)).toBe(1);
+    expect(await seen(amy.id)).toBe(1);
+    expect(await seen(bob.id)).toBe(0);
+    expect(await seen(nobody.id)).toBe(0);
+    expect(await seen(carl.id)).toBe(0);
+    // Another plain member of A does not see Alice's invitations.
+    const other = await makeUser("Other");
+    await join(other.id, A.school.id);
+    expect(await seen(other.id)).toBe(0);
+  });
+
+  it("revoking is the only change the app can make, and not across schools", async () => {
+    const inv = await invite(alice.id, A.school.id);
+    // Bob (school B) cannot revoke it: zero rows.
+    const byBob = await as(bob.id, (tx) =>
+      tx
+        .update(invitations)
+        .set({ status: "revoked", revokedBy: bob.id, revokedAt: new Date() })
+        .where(eq(invitations.id, inv.id))
+        .returning(),
+    );
+    expect(byBob).toEqual([]);
+    // Nobody can mark it accepted or extend it.
+    await expectDbError(
+      as(alice.id, (tx) =>
+        tx.update(invitations).set({ status: "accepted" }).where(eq(invitations.id, inv.id)),
+      ),
+      /row-level security/,
+    );
+    await expectDbError(
+      as(amy.id, (tx) =>
+        tx
+          .update(invitations)
+          .set({ expiresAt: new Date(Date.now() + 365 * 86_400_000) })
+          .where(eq(invitations.id, inv.id)),
+      ),
+      /permission denied/,
+    );
+    // The sender can revoke it, as themselves.
+    const byAlice = await as(alice.id, (tx) =>
+      tx
+        .update(invitations)
+        .set({ status: "revoked", revokedBy: alice.id, revokedAt: new Date() })
+        .where(eq(invitations.id, inv.id))
+        .returning(),
+    );
+    expect(byAlice).toHaveLength(1);
+    // And once revoked it cannot be brought back.
+    const revived = await as(alice.id, (tx) =>
+      tx
+        .update(invitations)
+        .set({ status: "revoked", revokedBy: alice.id })
+        .where(eq(invitations.id, inv.id))
+        .returning(),
+    );
+    expect(revived).toEqual([]);
+  });
+
+  it("the app role cannot delete invitations", async () => {
+    const inv = await invite(alice.id, A.school.id);
+    await expectDbError(
+      as(amy.id, (tx) => tx.delete(invitations).where(eq(invitations.id, inv.id))),
+      /permission denied/,
+    );
+  });
+});
+
+describe("join requests across schools", () => {
+  async function requestJoin(userId: string, schoolId: string, eraId: string | null = null) {
+    const res = await as(userId, (tx) =>
+      tx.execute<{ outcome: string; request_id: string | null }>(
+        sql`select * from app.request_to_join(${schoolId}, ${eraId}, ${null}, ${null}, ${null})`,
+      ),
+    );
+    return res.rows[0];
+  }
+
+  it("a join request cannot claim another school's era", async () => {
+    const dana = await makeUser("Dana");
+    await expectDbError(requestJoin(dana.id, A.school.id, B.era.id), /foreign key/);
+  });
+
+  it("requests are visible to the requester and that school's moderators only", async () => {
+    const erin = await makeUser("Erin");
+    const r = await requestJoin(erin.id, A.school.id);
+    expect(r.outcome).toBe("requested");
+    const seen = async (userId: string) =>
+      (
+        await as(userId, (tx) =>
+          tx.select().from(joinRequests).where(eq(joinRequests.id, r.request_id!)),
+        )
+      ).length;
+    expect(await seen(erin.id)).toBe(1);
+    expect(await seen(mo.id)).toBe(1);
+    expect(await seen(amy.id)).toBe(1);
+    // A plain member of A (fresh: earlier tests change Alice's role).
+    const plain = await makeUser("PlainA");
+    await join(plain.id, A.school.id);
+    expect(await seen(plain.id)).toBe(0);
+    expect(await seen(bob.id)).toBe(0);
+  });
+
+  it("an admin of B cannot decide a request for A", async () => {
+    const fay = await makeUser("Fay");
+    const r = await requestJoin(fay.id, A.school.id);
+    const bAdmin = await makeUser("BAdmin");
+    await join(bAdmin.id, B.school.id, "admin");
+    const res = await as(bAdmin.id, (tx) =>
+      tx.execute<{ outcome: string }>(
+        sql`select app.decide_join_request(${r.request_id}, true, ${null}, ${null}) as outcome`,
+      ),
+    );
+    expect(res.rows[0].outcome).toBe("not_found");
+    const [m] = await ownerDb
+      .select()
+      .from(memberships)
+      .where(and(eq(memberships.userId, fay.id), eq(memberships.schoolId, A.school.id)));
+    expect(m.status).toBe("pending");
+  });
+
+  it("the app role cannot write join requests directly", async () => {
+    await expectDbError(
+      as(nobody.id, (tx) =>
+        tx.insert(joinRequests).values({ schoolId: A.school.id, userId: nobody.id }),
+      ),
+      /permission denied/,
+    );
   });
 });

@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { Pool } from "pg";
 import { dbFromPool, withUserOn, type Db, type Tx } from "../src/server/db";
-import { eras, memberships, schools, users } from "../src/server/db/schema";
+import { eras, invitations, memberships, schools, users } from "../src/server/db/schema";
 import { appDatabaseUrl, ownerDatabaseUrl } from "./config";
 
 export const ownerPool = new Pool({ connectionString: ownerDatabaseUrl, max: 3 });
@@ -75,3 +75,33 @@ export async function expectDbError(promise: Promise<unknown>, re: RegExp) {
     throw new Error(`expected a database error matching ${re}, got: ${messages.join(" <- ")}`);
   }
 }
+
+/**
+ * Creates an invitation the way the app does (as `inviterId`, through RLS) and
+ * returns it with its link token. Pass `expiresAt` in the past via the owner
+ * connection afterwards to test expiry.
+ */
+export async function invite(
+  inviterId: string,
+  schoolId: string,
+  opts: { email?: string | null; eraId?: string | null } = {},
+) {
+  const { inviteToken, hashToken } = await import("../src/server/enrollment/tokens");
+  const id = randomUUID();
+  const token = inviteToken(id, TEST_INVITE_SECRET);
+  await as(inviterId, (tx) =>
+    tx.insert(invitations).values({
+      id,
+      schoolId,
+      channel: opts.email ? "email" : "share_link",
+      email: opts.email ?? null,
+      eraId: opts.eraId ?? null,
+      invitedBy: inviterId,
+      tokenHash: hashToken(token),
+      expiresAt: new Date(Date.now() + 14 * 86_400_000),
+    }),
+  );
+  return { id, token, tokenHash: hashToken(token) };
+}
+
+export const TEST_INVITE_SECRET = "test-invite-link-secret-0123456789abcdef";

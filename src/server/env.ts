@@ -33,6 +33,24 @@ const schemas = {
   clerkWebhook: z.object({
     CLERK_WEBHOOK_SIGNING_SECRET: z.string().startsWith("whsec_"),
   }),
+  /** Signs invitation links (web creates them, the worker rebuilds them for email). */
+  invites: z.object({
+    INVITE_LINK_SECRET: z.string().min(32, "must be at least 32 characters"),
+  }),
+  /**
+   * Email via Resend. Both are optional: without RESEND_API_KEY the worker logs
+   * emails instead of sending them (local development). With it, EMAIL_FROM is
+   * required.
+   */
+  email: z
+    .object({
+      RESEND_API_KEY: z.string().startsWith("re_").optional(),
+      EMAIL_FROM: z.string().min(3).optional(),
+    })
+    .refine((e) => !e.RESEND_API_KEY || e.EMAIL_FROM, {
+      message: "EMAIL_FROM is required when RESEND_API_KEY is set",
+      path: ["EMAIL_FROM"],
+    }),
 } as const;
 
 type Schemas = typeof schemas;
@@ -77,4 +95,21 @@ export function deriveAppDatabaseUrl(ownerUrl: string, appPassword: string): str
   url.username = APP_DB_ROLE;
   url.password = appPassword; // URL encodes any special characters
   return url.toString();
+}
+
+/**
+ * The public address of the web app, used to build links that leave the app
+ * (invitation emails, links shown for copying). Never taken from the request's
+ * Host header, which the client controls.
+ *
+ * APP_BASE_URL if set (production: https://theoldcrew.com), otherwise the
+ * domain Railway gives this service (staging, PR previews), otherwise
+ * localhost for development.
+ */
+export function appBaseUrl(): string {
+  const explicit = process.env.APP_BASE_URL?.trim();
+  if (explicit) return explicit.replace(/\/+$/, "");
+  const railway = process.env.RAILWAY_PUBLIC_DOMAIN?.trim();
+  if (railway) return `https://${railway}`;
+  return "http://localhost:3000";
 }

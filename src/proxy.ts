@@ -8,7 +8,9 @@
  */
 import { clerkMiddleware, createRouteMatcher } from "@clerk/nextjs/server";
 
-const isPublic = createRouteMatcher(["/", "/sign-in(.*)", "/sign-up(.*)"]);
+// Invitation links are public so the invitee can see who invited them before
+// signing in; accepting still requires sign-in (checked in the action).
+const isPublic = createRouteMatcher(["/", "/sign-in(.*)", "/sign-up(.*)", "/invite/(.*)"]);
 
 export default clerkMiddleware(
   async (auth, req) => {

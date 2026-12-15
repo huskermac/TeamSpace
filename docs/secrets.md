@@ -70,6 +70,10 @@ value per environment.
 | `CLERK_SECRET_KEY`                   | web            | Clerk server key                                                                             | Same split as above                                                                        |
 | `CLERK_WEBHOOK_SIGNING_SECRET`       | web            | Verifies Clerk's webhook calls                                                               | One per webhook endpoint (staging, prod). Not needed in dev.                               |
 | `PLATFORM_ADMIN_EMAILS`              | worker         | Emails that become admins on first sign-in, comma separated                                  | Usually the same                                                                           |
+| `INVITE_LINK_SECRET`                 | web, worker    | Signs invitation links (docs/enrollment.md). Letters and digits, 48+ chars. Changing it voids every open invitation link. | Differ                                                                                     |
+| `RESEND_API_KEY`                     | worker         | Sends email through Resend. Without it, the worker logs emails instead of sending them.      | dev: leave unset (emails go to the worker log). staging + prod: a Resend key each.         |
+| `EMAIL_FROM`                         | worker         | Sender, for example `TeamSpace <hello@theoldcrew.com>`. Its domain must be verified in Resend. | Required wherever `RESEND_API_KEY` is set                                                 |
+| `APP_BASE_URL`                       | web            | Public address used in invitation and notification links, for example `https://theoldcrew.com`. Not a secret. | dev: unset (localhost). staging: unset (uses Railway's domain). prod: the real domain. |
 
 Sign-in and sign-up page addresses are fixed in code (`src/app/layout.tsx`, `src/proxy.ts`), not
 settings, so they cannot differ between environments by mistake.
@@ -80,8 +84,7 @@ ours.
 
 **Phase 1 additions** (add when those services are set up): `R2_ACCOUNT_ID`, `R2_ACCESS_KEY_ID`,
 `R2_SECRET_ACCESS_KEY`, `R2_BUCKET`, `MUX_TOKEN_ID`, `MUX_TOKEN_SECRET`, `MUX_WEBHOOK_SECRET`,
-`MUX_SIGNING_KEY_ID`, `MUX_SIGNING_PRIVATE_KEY`, `RESEND_API_KEY`, `EMAIL_FROM`,
-`TWILIO_ACCOUNT_SID`, `TWILIO_AUTH_TOKEN`, `TWILIO_MESSAGING_SERVICE_SID`, `SENTRY_DSN`.
+`MUX_SIGNING_KEY_ID`, `MUX_SIGNING_PRIVATE_KEY`, `TWILIO_ACCOUNT_SID`, `TWILIO_AUTH_TOKEN`, `TWILIO_MESSAGING_SERVICE_SID`, `SENTRY_DSN`.
 
 ## Safety nets
 

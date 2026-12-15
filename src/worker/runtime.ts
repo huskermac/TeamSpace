@@ -8,6 +8,7 @@ import { dbFromPool } from "../server/db";
 import { PGBOSS_SCHEMA } from "../server/jobs/client";
 import { queueNames, queues, type QueueName } from "../server/jobs/queues";
 import { Pool } from "pg";
+import { transportFromEnv, type EmailTransport } from "../server/email";
 import { handlers } from "./handlers";
 
 export type WorkerOptions = {
@@ -17,6 +18,8 @@ export type WorkerOptions = {
   pollingIntervalSeconds?: number;
   /** Register cron schedules (on by default; tests turn it off). */
   schedules?: boolean;
+  /** How email leaves the system. Defaults to Resend, or the log without a key. */
+  email?: EmailTransport;
 };
 
 export type RunningWorker = { stop: () => Promise<void>; boss: PgBoss };
@@ -30,6 +33,8 @@ export async function startWorker(opts: WorkerOptions): Promise<RunningWorker> {
   });
   pool.on("error", (err) => log.error({ err }, "idle db client error"));
   const db = dbFromPool(pool);
+  const email = opts.email ?? transportFromEnv(log);
+  log.info({ transport: email.name }, "email transport");
 
   const boss = new PgBoss({
     connectionString: opts.databaseUrl,
@@ -58,7 +63,7 @@ export async function startWorker(opts: WorkerOptions): Promise<RunningWorker> {
         const payload = def.payload.parse(job.data);
         const started = Date.now();
         try {
-          await handler(payload, { db, log: jobLog, jobId: job.id });
+          await handler(payload, { db, log: jobLog, jobId: job.id, email });
           jobLog.debug({ ms: Date.now() - started }, "job done");
         } catch (err) {
           jobLog.error(
