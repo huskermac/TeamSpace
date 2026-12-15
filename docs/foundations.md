@@ -56,6 +56,7 @@ pattern.
   `active`, `suspended`).
 - **membership_eras**: which era(s) a member played in, with free-text years and position.
 - **audit_log**: append-only record of sensitive actions.
+- **invitations** and **join_requests**: how people get in. See [enrollment.md](enrollment.md).
 
 Rows that link two school-owned things (a membership to an era) carry `school_id` and use a
 **composite foreign key** on `(school_id, id)`. The database therefore refuses, even for the owner, to
@@ -162,4 +163,4 @@ to the database in the same environment; the web app derives its restricted conn
 ## Not in this phase
 
 Sentry error tracking and spend alerts (small follow-up once accounts exist), media upload and the
-gallery, invitations, join requests, and Twilio texting (Phase 1).
+gallery, and Twilio texting. Invitations and join requests are built: [enrollment.md](enrollment.md).

@@ -183,6 +183,119 @@ export const auditLog = pgTable(
   (t) => [index("audit_log_school_id_created_at_idx").on(t.schoolId, t.createdAt)],
 );
 
+export const invitationChannel = pgEnum("invitation_channel", ["email", "share_link"]);
+export const invitationStatus = pgEnum("invitation_status", ["pending", "accepted", "revoked"]);
+export const joinRequestStatus = pgEnum("join_request_status", ["pending", "approved", "declined"]);
+
+/**
+ * An invitation to join a school. The link carries a token; we store only a
+ * SHA-256 hash of it (token_hash), so a database leak does not leak working
+ * links. The token itself is derived from the invitation ID with a server-side
+ * secret (src/server/enrollment/tokens.ts), so the worker can rebuild the link
+ * for the email without it ever being stored anywhere.
+ *
+ * The era foreign keys on invitations and join_requests are composite (same
+ * school) and are redefined in drizzle/0003_enrollment_security.sql as
+ * ON DELETE SET NULL (era_id), which Drizzle cannot express: deleting an era
+ * clears the suggestion instead of blocking the delete or touching school_id.
+ *
+ * Expiry is a timestamp, not a status: an invitation is "expired" when it is
+ * still pending and expires_at has passed.
+ */
+export const invitations = pgTable(
+  "invitations",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    schoolId: uuid("school_id")
+      .notNull()
+      .references(() => schools.id, { onDelete: "cascade" }),
+    /** email: TeamSpace emails the link. share_link: the inviter sends it themselves. */
+    channel: invitationChannel("channel").notNull(),
+    email: text("email"),
+    inviteeName: text("invitee_name"),
+    /** The era the invitee will be placed in when they accept (optional). */
+    eraId: uuid("era_id"),
+    invitedBy: uuid("invited_by")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    tokenHash: text("token_hash").notNull(),
+    status: invitationStatus("status").notNull().default("pending"),
+    expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
+    /** Set by the worker once the email provider accepted the message. */
+    sentAt: timestamp("sent_at", { withTimezone: true }),
+    acceptedAt: timestamp("accepted_at", { withTimezone: true }),
+    acceptedBy: uuid("accepted_by").references(() => users.id, { onDelete: "set null" }),
+    revokedAt: timestamp("revoked_at", { withTimezone: true }),
+    revokedBy: uuid("revoked_by").references(() => users.id, { onDelete: "set null" }),
+    ...timestamps,
+  },
+  (t) => [
+    unique("invitations_school_id_id_key").on(t.schoolId, t.id),
+    uniqueIndex("invitations_token_hash_key").on(t.tokenHash),
+    foreignKey({
+      name: "invitations_era_fk",
+      columns: [t.schoolId, t.eraId],
+      foreignColumns: [eras.schoolId, eras.id],
+    }),
+    index("invitations_school_id_created_at_idx").on(t.schoolId, t.createdAt),
+    index("invitations_invited_by_created_at_idx").on(t.invitedBy, t.createdAt),
+    // At most one open invitation per email address per school.
+    uniqueIndex("invitations_open_email_key")
+      .on(t.schoolId, sql`lower(${t.email})`)
+      .where(sql`${t.status} = 'pending' and ${t.email} is not null`),
+    check("invitations_email_channel", sql`${t.channel} <> 'email' or ${t.email} is not null`),
+    check(
+      "invitations_email_format",
+      sql`${t.email} is null or ${t.email} ~ '^[^@\\s]+@[^@\\s]+$'`,
+    ),
+  ],
+);
+
+/**
+ * "Let me in": a signed-in person asks to join a school. Creating one also
+ * creates a PENDING membership (so the person sees "pending" on their home
+ * page); a moderator or admin approves (membership becomes active) or declines
+ * (the pending membership is removed, the request is kept for the record).
+ */
+export const joinRequests = pgTable(
+  "join_requests",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    schoolId: uuid("school_id")
+      .notNull()
+      .references(() => schools.id, { onDelete: "cascade" }),
+    userId: uuid("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    /** The era the person says they belong to (optional; moderators can change it). */
+    eraId: uuid("era_id"),
+    /** Free text, for example "1977–1980". */
+    yearsText: text("years_text"),
+    position: text("position"),
+    message: text("message"),
+    status: joinRequestStatus("status").notNull().default("pending"),
+    decidedBy: uuid("decided_by").references(() => users.id, { onDelete: "set null" }),
+    decidedAt: timestamp("decided_at", { withTimezone: true }),
+    decisionNote: text("decision_note"),
+    ...timestamps,
+  },
+  (t) => [
+    unique("join_requests_school_id_id_key").on(t.schoolId, t.id),
+    foreignKey({
+      name: "join_requests_era_fk",
+      columns: [t.schoolId, t.eraId],
+      foreignColumns: [eras.schoolId, eras.id],
+    }),
+    // One open request per person per school.
+    uniqueIndex("join_requests_open_key")
+      .on(t.schoolId, t.userId)
+      .where(sql`${t.status} = 'pending'`),
+    index("join_requests_school_id_status_idx").on(t.schoolId, t.status),
+    index("join_requests_user_id_idx").on(t.userId),
+    check("join_requests_message_length", sql`length(${t.message}) <= 2000`),
+  ],
+);
+
 export type School = typeof schools.$inferSelect;
 export type Era = typeof eras.$inferSelect;
 export type User = typeof users.$inferSelect;

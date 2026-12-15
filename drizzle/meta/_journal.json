@@ -15,6 +15,20 @@
       "when": 1796942040203,
       "tag": "0001_security",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1797374119706,
+      "tag": "0002_enrollment",
+      "breakpoints": true
+    },
+    {
+      "idx": 3,
+      "version": "7",
+      "when": 1797374141758,
+      "tag": "0003_enrollment_security",
+      "breakpoints": true
     }
   ]
 }
