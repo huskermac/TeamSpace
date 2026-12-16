@@ -8,8 +8,7 @@
  * Queues are created during deployment (scripts/migrate.ts), so neither the web
  * app nor the worker ever needs permission to change the queue schema.
  *
- * Later phases add queues such as media.process-photo, media.ingest-video
- * and sms.send-invite.
+ * Later phases add queues such as sms.send-invite.
  */
 import type { Queue } from "pg-boss";
 import { z } from "zod";
@@ -33,6 +32,16 @@ const emailRetryPolicy = {
   retryDelay: 30,
   retryBackoff: true,
   expireInSeconds: 2 * 60,
+  deleteAfterSeconds: 60 * 60 * 24 * 7,
+} satisfies Omit<Queue, "name">;
+
+/** Media processing: retry with backoff for about half an hour, keep a week. */
+const mediaRetryPolicy = {
+  retryLimit: 6,
+  retryDelay: 30,
+  retryBackoff: true,
+  retryDelayMax: 10 * 60,
+  expireInSeconds: 15 * 60,
   deleteAfterSeconds: 60 * 60 * 24 * 7,
 } satisfies Omit<Queue, "name">;
 
@@ -84,6 +93,56 @@ export const queues = {
   "join-requests.notify-decision": defineQueue({
     payload: z.object({ requestId: z.uuid(), baseUrl: httpUrl }).strict(),
     options: emailRetryPolicy,
+  }),
+
+  /**
+   * A photo finished uploading: make the gallery tile and screen-sized copy,
+   * read the date, remove location data. Sent with the status change.
+   */
+  "media.process-photo": defineQueue({
+    payload: z.object({ mediaId: z.uuid() }).strict(),
+    options: mediaRetryPolicy,
+  }),
+
+  /** A video finished uploading: hand Mux a short-lived link to the original. */
+  "media.ingest-video": defineQueue({
+    payload: z.object({ mediaId: z.uuid() }).strict(),
+    options: mediaRetryPolicy,
+  }),
+
+  /**
+   * Bring one Mux asset's state into our database (ready, errored). Sent by the
+   * Mux webhook and, as a safety net, by the worker after ingest, so a missed
+   * webhook (or local development, where Mux cannot reach us) still finishes.
+   * "Still encoding" counts as a failure, so pg-boss retries it with backoff
+   * for a few hours.
+   */
+  "media.sync-video": defineQueue({
+    payload: z.object({ assetId: z.string().min(1).max(100) }).strict(),
+    options: {
+      retryLimit: 20,
+      retryDelay: 30,
+      retryBackoff: true,
+      retryDelayMax: 15 * 60,
+      expireInSeconds: 5 * 60,
+      deleteAfterSeconds: 60 * 60 * 24 * 7,
+    },
+  }),
+
+  /** Delete a removed item's files and Mux asset, after the grace period. */
+  "media.purge": defineQueue({
+    payload: z.object({ mediaId: z.uuid() }).strict(),
+    options: mediaRetryPolicy,
+  }),
+
+  /**
+   * Hourly housekeeping: abandon uploads nobody finished, fail items stuck in
+   * processing, and purge removed items whose purge job was lost.
+   */
+  "media.cleanup": defineQueue({
+    payload: z.object({}).strict(),
+    options: { retryLimit: 1, expireInSeconds: 15 * 60, deleteAfterSeconds: 60 * 60 * 24 * 7 },
+    cron: "17 * * * *",
   }),
 } as const;
 

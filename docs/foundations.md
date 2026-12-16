@@ -57,6 +57,8 @@ pattern.
 - **membership_eras**: which era(s) a member played in, with free-text years and position.
 - **audit_log**: append-only record of sensitive actions.
 - **invitations** and **join_requests**: how people get in. See [enrollment.md](enrollment.md).
+- **media_items** and **media_eras**: photos and videos, and the eras they belong to. Files live in
+  Cloudflare R2 and Mux, never in the database. See [media.md](media.md).
 
 Rows that link two school-owned things (a membership to an era) carry `school_id` and use a
 **composite foreign key** on `(school_id, id)`. The database therefore refuses, even for the owner, to
@@ -92,7 +94,7 @@ system **fails closed**. Platform admins (Steve) can see all schools, for suppor
 active membership there. If not, it returns "not found", exactly as for a school that does not exist,
 so outsiders cannot even confirm which schools exist.
 
-Phase 1 adds the media layer (private storage, short-lived signed links) on top.
+The media layer (private storage, short-lived signed links) sits on top: see [media.md](media.md).
 
 ### How we know it works
 
@@ -134,9 +136,10 @@ The key property: the web app can create a job **inside the same transaction** a
 about. If the request fails, the job disappears with it; if it commits, the job is guaranteed to
 exist. Phase 1 relies on this for "upload finished, now make thumbnails".
 
-Two queues exist today: `maintenance.heartbeat` (every 5 minutes, writes "worker heartbeat" to the
+Two queues came first: `maintenance.heartbeat` (every 5 minutes, writes "worker heartbeat" to the
 logs, an easy way to see the worker is alive) and `users.first-sign-in` (records the sign-in in the
-audit log and applies the admin bootstrap; Phase 1 adds the welcome email).
+audit log and applies the admin bootstrap; Phase 1 adds the welcome email). Enrollment emails and
+media processing added more; the full list is `src/server/jobs/queues.ts`.
 
 On redeploy, Railway sends the worker a stop signal; it finishes in-flight jobs (up to 30 seconds)
 before exiting. Failed jobs retry with backoff according to their queue's policy.
@@ -162,5 +165,6 @@ to the database in the same environment; the web app derives its restricted conn
 
 ## Not in this phase
 
-Sentry error tracking and spend alerts (small follow-up once accounts exist), media upload and the
-gallery, and Twilio texting. Invitations and join requests are built: [enrollment.md](enrollment.md).
+Sentry error tracking and spend alerts (small follow-up once accounts exist), and Twilio texting.
+Invitations and join requests are built ([enrollment.md](enrollment.md)), and so are uploads and
+the gallery ([media.md](media.md)).

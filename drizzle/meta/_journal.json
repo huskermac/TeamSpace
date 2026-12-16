@@ -29,6 +29,20 @@
       "when": 1797374141758,
       "tag": "0003_enrollment_security",
       "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "7",
+      "when": 1797378303420,
+      "tag": "0004_media",
+      "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "7",
+      "when": 1797378304149,
+      "tag": "0005_media_security",
+      "breakpoints": true
     }
   ]
 }

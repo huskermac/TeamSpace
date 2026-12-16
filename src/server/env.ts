@@ -51,6 +51,34 @@ const schemas = {
       message: "EMAIL_FROM is required when RESEND_API_KEY is set",
       path: ["EMAIL_FROM"],
     }),
+  /**
+   * File storage: one private Cloudflare R2 bucket per environment. The token
+   * needs "Object Read & Write" on that bucket only. R2_ENDPOINT is optional
+   * (tests and local S3-compatible servers); normally it is derived from the
+   * account ID.
+   */
+  storage: z.object({
+    R2_ACCOUNT_ID: z.string().regex(/^[0-9a-f]{32}$/, "must be the 32-character account ID"),
+    R2_ACCESS_KEY_ID: z.string().min(16),
+    R2_SECRET_ACCESS_KEY: z.string().min(32),
+    R2_BUCKET: z.string().regex(/^[a-z0-9][a-z0-9-]{1,61}[a-z0-9]$/, "must be a bucket name"),
+    R2_ENDPOINT: z.url().optional(),
+  }),
+  /** Mux API access (worker: create, inspect and delete video assets). */
+  mux: z.object({
+    MUX_TOKEN_ID: z.string().min(8),
+    MUX_TOKEN_SECRET: z.string().min(16),
+  }),
+  /** Signed playback: the web app signs short-lived playback tokens. */
+  muxPlayback: z.object({
+    MUX_SIGNING_KEY_ID: z.string().min(8),
+    /** Base64-encoded private key, exactly as Mux shows it when the key is created. */
+    MUX_SIGNING_KEY_PRIVATE: z.string().min(100),
+  }),
+  /** Verifies that "video ready" notifications really come from Mux. */
+  muxWebhook: z.object({
+    MUX_WEBHOOK_SECRET: z.string().min(16),
+  }),
 } as const;
 
 type Schemas = typeof schemas;

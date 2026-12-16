@@ -149,9 +149,42 @@ Once decided: create a Twilio account, upgrade from trial, buy one local number,
 **Messaging → Regulatory Compliance → A2P 10DLC** (brand, then campaign). Claude can draft the
 campaign description and sample messages. Twilio's keys then go into Infisical.
 
-## 9. Phase 1 accounts (when Phase 1 starts)
+## 9. Photos and videos: Cloudflare R2 and Mux
 
-Cloudflare R2, Mux, Resend and Sentry. Each one's keys go into Infisical (names are listed in
+Background: [media.md](media.md). Every key goes into Infisical; nothing changes in Railway.
+
+**Cloudflare R2 (file storage)**
+
+1. Sign up or sign in at dash.cloudflare.com. Open **R2 Object Storage** and subscribe to R2 (a
+   card is required; the first 10 GB a month are free and downloads are always free).
+2. Create three buckets, location **Automatic**, default storage class:
+   `teamspace-dev`, `teamspace-staging`, `teamspace-prod`. Leave public access **off**.
+3. In each bucket: **Settings → CORS Policy → Add CORS policy → JSON**, paste the policy from
+   [media.md](media.md#configuration) with that bucket's allowed origins.
+4. R2 overview → **Manage R2 API Tokens → Create API token**, once per bucket: permission
+   **Object Read & Write**, **Apply to specific buckets only** → that bucket. Copy the **Access
+   Key ID** and **Secret Access Key** straight into Infisical (the secret is shown once).
+5. Infisical, per environment: `R2_ACCOUNT_ID` (shown on the R2 overview page), `R2_BUCKET`,
+   `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`.
+
+**Mux (video streaming)**
+
+1. Sign up at mux.com. Mux's free plan stops at 10 videos, so switch the account to
+   **pay as you go** under Billing (no monthly fee; expected cost a few dollars a month).
+2. Mux has **environments**. Use **Development** for Infisical dev and staging, and
+   **Production** for prod. In each of the two:
+   - **Settings → Access Tokens → Generate new token**, permission **Mux Video: Read and
+     Write** → `MUX_TOKEN_ID`, `MUX_TOKEN_SECRET`.
+   - **Settings → Signing Keys → Generate new key** (type: video) → `MUX_SIGNING_KEY_ID`,
+     `MUX_SIGNING_KEY_PRIVATE`.
+3. **Settings → Webhooks → Create new webhook**, in the Development environment with the URL
+   `https://<staging web address>/api/webhooks/mux`, and in Production with the production address.
+   Copy each one's **signing secret** into `MUX_WEBHOOK_SECRET` (staging and prod). Local
+   development needs no webhook.
+
+## 10. Other Phase 1 accounts
+
+Resend (email) and Sentry (error tracking). Each one's keys go into Infisical (names are listed in
 secrets.md); nothing changes in Railway.
 
 ---

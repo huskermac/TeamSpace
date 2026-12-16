@@ -1,6 +1,7 @@
 // Bundles the non-Next.js entry points (worker, migrations, admin scripts) into
 // self-contained files under dist/, so the production image needs no extra
-// node_modules for them.
+// node_modules for them, apart from the two native packages listed in
+// `external` below.
 import { build } from "esbuild";
 
 const entries = {
@@ -20,8 +21,10 @@ await build({
   target: "node22",
   format: "esm",
   sourcemap: true,
-  // pg optionally loads a native driver we do not use.
-  external: ["pg-native"],
+  // pg optionally loads a native driver we do not use. sharp (image processing)
+  // ships a native binary and heic-convert a WebAssembly decoder; neither can be
+  // bundled, so the Dockerfile installs them next to dist/ (dist/node_modules).
+  external: ["pg-native", "sharp", "heic-convert"],
   // Some bundled CommonJS dependencies call require(); give ESM output one.
   banner: {
     js: "import { createRequire as __cr } from 'node:module'; const require = __cr(import.meta.url);",

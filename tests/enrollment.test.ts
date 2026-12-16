@@ -313,7 +313,14 @@ describe("requesting to join", () => {
 describe("enrollment emails (worker)", () => {
   function ctx() {
     const email = memoryTransport();
-    const c: HandlerContext = { db: ownerDb, log: pino({ level: "silent" }), jobId: "test", email };
+    const c: HandlerContext = {
+      db: ownerDb,
+      log: pino({ level: "silent" }),
+      jobId: "test",
+      email,
+      finalAttempt: false,
+      enqueue: async () => null,
+    };
     return { c, email };
   }
 

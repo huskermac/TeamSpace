@@ -15,6 +15,7 @@
  */
 import { sql } from "drizzle-orm";
 import {
+  bigint,
   bigserial,
   boolean,
   check,
@@ -25,12 +26,14 @@ import {
   pgEnum,
   pgTable,
   primaryKey,
+  real,
   text,
   timestamp,
   unique,
   uniqueIndex,
   uuid,
 } from "drizzle-orm/pg-core";
+import { MAX_PHOTO_BYTES, MAX_VIDEO_BYTES } from "../media/rules";
 
 const timestamps = {
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
@@ -296,9 +299,139 @@ export const joinRequests = pgTable(
   ],
 );
 
+export const mediaKind = pgEnum("media_kind", ["photo", "video"]);
+export const mediaStatus = pgEnum("media_status", [
+  "uploading",
+  "processing",
+  "ready",
+  "failed",
+  "removed",
+]);
+
+/**
+ * A photo or video in a school's gallery.
+ *
+ * Files live in Cloudflare R2, never in the database. Every object key is
+ * derived from the school and the item: schools/{school_id}/media/{id}/...
+ * Check constraints below make the database refuse any other key, so no row can
+ * ever point at another school's files, whatever the application sends.
+ *
+ * Lifecycle (status):
+ *   uploading   the browser is sending the file straight to R2
+ *   processing  upload verified; the worker makes thumbnails, or Mux encodes the video
+ *   ready       visible in the gallery
+ *   failed      the file could not be processed (only the uploader and moderators see it)
+ *   removed     taken down by the uploader or a moderator; files are purged later
+ *
+ * The web app may only create rows and edit the caption and year. Every other
+ * change goes through the database functions in drizzle/0005_media_security.sql
+ * or the worker.
+ */
+export const mediaItems = pgTable(
+  "media_items",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    schoolId: uuid("school_id")
+      .notNull()
+      .references(() => schools.id, { onDelete: "cascade" }),
+    uploaderId: uuid("uploader_id")
+      .notNull()
+      .references(() => users.id),
+    kind: mediaKind("kind").notNull(),
+    status: mediaStatus("status").notNull().default("uploading"),
+    originalKey: text("original_key").notNull(),
+    originalFilename: text("original_filename").notNull(),
+    contentType: text("content_type").notNull(),
+    sizeBytes: bigint("size_bytes", { mode: "number" }).notNull(),
+    /** R2 multipart upload ID while status = uploading. */
+    uploadId: text("upload_id"),
+    width: integer("width"),
+    height: integer("height"),
+    durationS: real("duration_s"),
+    /** When the photo was taken, from its EXIF data (if present). */
+    takenAt: timestamp("taken_at", { withTimezone: true }),
+    /** The year it shows, as the uploader remembers it (old scans have no EXIF). */
+    takenYear: integer("taken_year"),
+    caption: text("caption"),
+    /** Small gallery tile (photos and video posters). */
+    thumbKey: text("thumb_key"),
+    /** Screen-sized version of a photo, with location data removed. */
+    displayKey: text("display_key"),
+    muxAssetId: text("mux_asset_id"),
+    muxPlaybackId: text("mux_playback_id"),
+    checksumSha256: text("checksum_sha256"),
+    /** The uploader chose to keep GPS location in their original photo. */
+    keepLocation: boolean("keep_location").notNull().default(false),
+    /** Location data was found in the original (and removed unless keep_location). */
+    hadLocation: boolean("had_location"),
+    failureReason: text("failure_reason"),
+    processedAt: timestamp("processed_at", { withTimezone: true }),
+    removedAt: timestamp("removed_at", { withTimezone: true }),
+    removedBy: uuid("removed_by").references(() => users.id, { onDelete: "set null" }),
+    ...timestamps,
+  },
+  (t) => [
+    unique("media_items_school_id_id_key").on(t.schoolId, t.id),
+    uniqueIndex("media_items_mux_asset_id_key").on(t.muxAssetId),
+    index("media_items_gallery_idx").on(t.schoolId, t.status, t.createdAt, t.id),
+    index("media_items_school_year_idx").on(t.schoolId, t.takenYear),
+    index("media_items_uploader_created_idx").on(t.uploaderId, t.createdAt),
+    check(
+      "media_items_original_key",
+      sql`${t.originalKey} = 'schools/' || ${t.schoolId} || '/media/' || ${t.id} || '/original'`,
+    ),
+    check(
+      "media_items_derived_keys",
+      sql`(${t.thumbKey} is null or ${t.thumbKey} like 'schools/' || ${t.schoolId} || '/media/' || ${t.id} || '/%')
+      and (${t.displayKey} is null or ${t.displayKey} like 'schools/' || ${t.schoolId} || '/media/' || ${t.id} || '/%')`,
+    ),
+    check(
+      "media_items_content_type",
+      sql`(${t.kind} = 'photo' and ${t.contentType} like 'image/%') or (${t.kind} = 'video' and ${t.contentType} like 'video/%')`,
+    ),
+    check(
+      "media_items_size",
+      sql`${t.sizeBytes} > 0 and ${t.sizeBytes} <= case ${t.kind} when 'photo' then ${sql.raw(String(MAX_PHOTO_BYTES))}::bigint else ${sql.raw(String(MAX_VIDEO_BYTES))}::bigint end`,
+    ),
+    check(
+      "media_items_taken_year",
+      sql`${t.takenYear} is null or ${t.takenYear} between 1850 and 2200`,
+    ),
+    check("media_items_caption_length", sql`length(${t.caption}) <= 2000`),
+    check("media_items_filename_length", sql`length(${t.originalFilename}) between 1 and 255`),
+  ],
+);
+
+/** Which era(s) a photo or video belongs to. Both sides must be in the same school. */
+export const mediaEras = pgTable(
+  "media_eras",
+  {
+    schoolId: uuid("school_id").notNull(),
+    mediaId: uuid("media_id").notNull(),
+    eraId: uuid("era_id").notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    primaryKey({ columns: [t.mediaId, t.eraId] }),
+    foreignKey({
+      name: "media_eras_media_fk",
+      columns: [t.schoolId, t.mediaId],
+      foreignColumns: [mediaItems.schoolId, mediaItems.id],
+    }).onDelete("cascade"),
+    foreignKey({
+      name: "media_eras_era_fk",
+      columns: [t.schoolId, t.eraId],
+      foreignColumns: [eras.schoolId, eras.id],
+    }).onDelete("cascade"),
+    index("media_eras_era_id_idx").on(t.eraId),
+    index("media_eras_school_id_idx").on(t.schoolId),
+  ],
+);
+
 export type School = typeof schools.$inferSelect;
 export type Era = typeof eras.$inferSelect;
 export type User = typeof users.$inferSelect;
 export type Membership = typeof memberships.$inferSelect;
 export type MembershipEra = typeof membershipEras.$inferSelect;
 export type AuditLogEntry = typeof auditLog.$inferSelect;
+export type MediaItem = typeof mediaItems.$inferSelect;
