@@ -7,6 +7,7 @@
  * anything the user should not reach. These tests do not go through the app's
  * own checks at all: they prove the database safety net holds on its own.
  */
+import { randomUUID } from "node:crypto";
 import { and, eq, sql } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import {
@@ -14,6 +15,8 @@ import {
   eras,
   invitations,
   joinRequests,
+  mediaEras,
+  mediaItems,
   membershipEras,
   memberships,
   schools,
@@ -604,5 +607,260 @@ describe("join requests across schools", () => {
       ),
       /permission denied/,
     );
+  });
+});
+
+describe("photos and videos across schools", () => {
+  // Rows are arranged with the owner connection, the way the worker leaves them.
+  async function media(
+    schoolId: string,
+    uploaderId: string,
+    status: "uploading" | "processing" | "ready" | "failed" | "removed" = "ready",
+  ) {
+    const id = randomUUID();
+    const [m] = await ownerDb
+      .insert(mediaItems)
+      .values({
+        id,
+        schoolId,
+        uploaderId,
+        kind: "photo",
+        status,
+        originalKey: `schools/${schoolId}/media/${id}/original`,
+        originalFilename: "team.jpg",
+        contentType: "image/jpeg",
+        sizeBytes: 1234,
+      })
+      .returning();
+    return m;
+  }
+  const newUpload = (schoolId: string, uploaderId: string, over: Record<string, unknown> = {}) => {
+    const id = randomUUID();
+    return {
+      id,
+      schoolId,
+      uploaderId,
+      kind: "photo" as const,
+      originalKey: `schools/${schoolId}/media/${id}/original`,
+      originalFilename: "x.jpg",
+      contentType: "image/jpeg",
+      sizeBytes: 10,
+      ...over,
+    };
+  };
+  const ids = (rows: { id: string }[]) => rows.map((r) => r.id);
+
+  // Fresh users: earlier tests in this file change Alice's role and approve Carl.
+  let alice: { id: string }; // plain member of A, uploads
+  let carl: { id: string }; // pending in A
+  let sue: { id: string }; // suspended in A
+  let aReady: { id: string };
+  let aAlicesUpload: { id: string };
+  let aRemoved: { id: string };
+  let bReady: { id: string };
+
+  beforeAll(async () => {
+    alice = await makeUser("Ada");
+    carl = await makeUser("Cy");
+    sue = await makeUser("Sy");
+    await join(alice.id, A.school.id);
+    await join(carl.id, A.school.id, "member", "pending");
+    await join(sue.id, A.school.id, "member", "suspended");
+    aReady = await media(A.school.id, alice.id);
+    aAlicesUpload = await media(A.school.id, alice.id, "processing");
+    aRemoved = await media(A.school.id, alice.id, "removed");
+    bReady = await media(B.school.id, bob.id);
+    await ownerDb.insert(mediaEras).values([
+      { schoolId: A.school.id, mediaId: aReady.id, eraId: A.era.id },
+      { schoolId: B.school.id, mediaId: bReady.id, eraId: B.era.id },
+    ]);
+  });
+
+  it("no user context sees no media", async () => {
+    expect(await appDb.select().from(mediaItems)).toEqual([]);
+    expect(await appDb.select().from(mediaEras)).toEqual([]);
+  });
+
+  it("a member of B never sees A's media, even by ID; and the reverse", async () => {
+    const bobSees = await as(bob.id, (tx) => tx.select().from(mediaItems));
+    expect(ids(bobSees)).toEqual([bReady.id]);
+    expect(
+      await as(bob.id, (tx) => tx.select().from(mediaItems).where(eq(mediaItems.id, aReady.id))),
+    ).toEqual([]);
+    expect(ids(await as(alice.id, (tx) => tx.select().from(mediaItems)))).not.toContain(bReady.id);
+    const bobEras = await as(bob.id, (tx) => tx.select().from(mediaEras));
+    expect(bobEras.map((e) => e.mediaId)).toEqual([bReady.id]);
+  });
+
+  it("members see ready items; unfinished ones only their uploader and moderators; removed ones only moderators", async () => {
+    const amySees = ids(await as(mo.id, (tx) => tx.select().from(mediaItems)));
+    expect(amySees).toEqual(expect.arrayContaining([aReady.id, aAlicesUpload.id, aRemoved.id]));
+    const aliceSees = ids(await as(alice.id, (tx) => tx.select().from(mediaItems)));
+    expect(aliceSees).toEqual(expect.arrayContaining([aReady.id, aAlicesUpload.id]));
+    expect(aliceSees).not.toContain(aRemoved.id);
+    const otherMember = await makeUser("Otto");
+    await join(otherMember.id, A.school.id);
+    const ottoSees = ids(await as(otherMember.id, (tx) => tx.select().from(mediaItems)));
+    expect(ottoSees).toContain(aReady.id);
+    expect(ottoSees).not.toContain(aAlicesUpload.id);
+  });
+
+  it("pending, suspended and outside users see no media", async () => {
+    for (const u of [carl, sue, nobody]) {
+      expect(await as(u.id, (tx) => tx.select().from(mediaItems))).toEqual([]);
+    }
+  });
+
+  it("nobody can upload into another school, as someone else, or as pending/suspended", async () => {
+    await expectDbError(
+      as(bob.id, (tx) => tx.insert(mediaItems).values(newUpload(A.school.id, bob.id))),
+      /row-level security/,
+    );
+    await expectDbError(
+      as(alice.id, (tx) => tx.insert(mediaItems).values(newUpload(A.school.id, amy.id))),
+      /row-level security/,
+    );
+    for (const u of [carl, sue]) {
+      await expectDbError(
+        as(u.id, (tx) => tx.insert(mediaItems).values(newUpload(A.school.id, u.id))),
+        /row-level security/,
+      );
+    }
+  });
+
+  it("an upload cannot arrive already processed or pointing at another school's files", async () => {
+    await expectDbError(
+      as(alice.id, (tx) =>
+        tx.insert(mediaItems).values(newUpload(A.school.id, alice.id, { status: "ready" })),
+      ),
+      /row-level security/,
+    );
+    const id = randomUUID();
+    await expectDbError(
+      as(alice.id, (tx) =>
+        tx
+          .insert(mediaItems)
+          .values(
+            newUpload(A.school.id, alice.id, { thumbKey: `schools/${A.school.id}/media/${id}/t` }),
+          ),
+      ),
+      /row-level security/,
+    );
+    await expectDbError(
+      as(alice.id, (tx) =>
+        tx.insert(mediaItems).values(
+          newUpload(A.school.id, alice.id, {
+            id,
+            originalKey: `schools/${B.school.id}/media/${bReady.id}/original`,
+          }),
+        ),
+      ),
+      /media_items_original_key/,
+    );
+    // Even the owner connection cannot point a key outside the item's folder.
+    await expectDbError(
+      ownerDb
+        .update(mediaItems)
+        .set({ thumbKey: `schools/${B.school.id}/media/${bReady.id}/thumb.webp` })
+        .where(eq(mediaItems.id, aReady.id)),
+      /media_items_derived_keys/,
+    );
+  });
+
+  it("the app cannot change file pointers, status or uploader; nor delete rows", async () => {
+    for (const set of [
+      { thumbKey: `schools/${A.school.id}/media/${aReady.id}/x` },
+      { muxPlaybackId: "stolen" },
+      { status: "ready" as const },
+      { uploaderId: amy.id },
+      { schoolId: B.school.id },
+    ]) {
+      await expectDbError(
+        as(alice.id, (tx) => tx.update(mediaItems).set(set).where(eq(mediaItems.id, aReady.id))),
+        /permission denied/,
+      );
+    }
+    await expectDbError(
+      as(amy.id, (tx) => tx.delete(mediaItems).where(eq(mediaItems.id, aReady.id))),
+      /permission denied/,
+    );
+  });
+
+  it("an admin of A cannot edit, tag or remove B's media", async () => {
+    const edited = await as(amy.id, (tx) =>
+      tx.update(mediaItems).set({ caption: "x" }).where(eq(mediaItems.id, bReady.id)).returning(),
+    );
+    expect(edited).toEqual([]);
+    await expectDbError(
+      as(amy.id, (tx) =>
+        tx.insert(mediaEras).values({ schoolId: B.school.id, mediaId: bReady.id, eraId: B.era.id }),
+      ),
+      /row-level security/,
+    );
+    const removed = await as(amy.id, (tx) =>
+      tx.execute(sql`select app.remove_media(${bReady.id}, 'x') as outcome`),
+    );
+    expect(removed.rows[0]).toEqual({ outcome: "not_found" });
+    const finished = await as(amy.id, (tx) =>
+      tx.execute(sql`select app.finish_upload(${bReady.id}, 10) as outcome`),
+    );
+    expect(finished.rows[0]).toEqual({ outcome: "not_found" });
+  });
+
+  it("a photo cannot be tagged with another school's era", async () => {
+    await expectDbError(
+      as(alice.id, (tx) =>
+        tx.insert(mediaEras).values({ schoolId: A.school.id, mediaId: aReady.id, eraId: B.era.id }),
+      ),
+      /media_eras_era_fk/,
+    );
+    await expectDbError(
+      ownerDb
+        .insert(mediaEras)
+        .values({ schoolId: B.school.id, mediaId: aReady.id, eraId: B.era.id }),
+      /media_eras_media_fk/,
+    );
+  });
+
+  it("plain members cannot edit or remove other members' media; moderators can", async () => {
+    const otherMember = await makeUser("Olga");
+    await join(otherMember.id, A.school.id);
+    const edited = await as(otherMember.id, (tx) =>
+      tx
+        .update(mediaItems)
+        .set({ caption: "mine now" })
+        .where(eq(mediaItems.id, aReady.id))
+        .returning(),
+    );
+    expect(edited).toEqual([]);
+    const res = await as(otherMember.id, (tx) =>
+      tx.execute(sql`select app.remove_media(${aReady.id}, null) as outcome`),
+    );
+    expect(res.rows[0]).toEqual({ outcome: "not_found" });
+    const byMod = await as(mo.id, (tx) =>
+      tx
+        .update(mediaItems)
+        .set({ caption: "Fixed caption" })
+        .where(eq(mediaItems.id, aReady.id))
+        .returning(),
+    );
+    expect(byMod).toHaveLength(1);
+  });
+
+  it("finishing an upload works only for its own uploader", async () => {
+    const up = await media(A.school.id, alice.id, "uploading");
+    const asMo = await as(mo.id, (tx) =>
+      tx.execute(sql`select app.finish_upload(${up.id}, 10) as outcome`),
+    );
+    expect(asMo.rows[0]).toEqual({ outcome: "not_found" });
+    const asAlice = await as(alice.id, (tx) =>
+      tx.execute(sql`select app.finish_upload(${up.id}, 10) as outcome`),
+    );
+    expect(asAlice.rows[0]).toEqual({ outcome: "processing" });
+  });
+
+  it("seeing who uploaded something never reveals users of another school", async () => {
+    const visible = await as(bob.id, (tx) => tx.select({ id: users.id }).from(users));
+    expect(ids(visible)).not.toContain(alice.id);
   });
 });

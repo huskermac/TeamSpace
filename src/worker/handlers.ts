@@ -27,8 +27,22 @@ import {
 } from "../server/email/templates";
 import { inviteToken, inviteUrl } from "../server/enrollment/tokens";
 import type { JobPayload, QueueName } from "../server/jobs/queues";
+import { mediaHandlers } from "./media";
 
-export type HandlerContext = { db: Db; log: Logger; jobId: string; email: EmailTransport };
+export type HandlerContext = {
+  db: Db;
+  log: Logger;
+  jobId: string;
+  email: EmailTransport;
+  /** True on the last try: a handler can record a permanent failure instead of throwing. */
+  finalAttempt: boolean;
+  /** Send a follow-up job (outside any transaction). */
+  enqueue: <Q extends QueueName>(
+    name: Q,
+    payload: JobPayload<Q>,
+    options?: { singletonKey?: string; startAfter?: number | string | Date },
+  ) => Promise<string | null>;
+};
 
 /**
  * Send, treating answers that retrying cannot fix (a malformed address, for
@@ -218,4 +232,6 @@ export const handlers: Handlers = {
     });
     log.info({ requestId, approved }, "requester notified");
   },
+
+  ...mediaHandlers,
 };

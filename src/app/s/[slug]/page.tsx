@@ -3,6 +3,7 @@ import { notFound } from "next/navigation";
 import { SchoolNav } from "@/app/_components/school-nav";
 import { requireUser } from "@/server/auth/session";
 import { getSchoolAccess } from "@/server/data/enrollment";
+import { recentMedia } from "@/server/data/media";
 import { getSchoolOverview } from "@/server/data/schools";
 
 export default async function SchoolPage(props: PageProps<"/s/[slug]">) {
@@ -18,6 +19,11 @@ export default async function SchoolPage(props: PageProps<"/s/[slug]">) {
   if (!overview || !access) notFound();
 
   const { school, eras, members, memberEras } = overview;
+  const recent = await recentMedia(user.id, school.id).catch((err) => {
+    // Storage not configured yet (new environment): the rest of the page still works.
+    console.error("[school-page] recent media unavailable", err);
+    return [];
+  });
   const eraName = new Map(eras.map((e) => [e.id, e.name]));
 
   return (
@@ -68,7 +74,35 @@ export default async function SchoolPage(props: PageProps<"/s/[slug]">) {
         </ul>
       </div>
 
-      <div className="card muted">Photo and video gallery arrives in Phase 1.</div>
+      <div className="card">
+        <h2>Latest photos and videos</h2>
+        {recent.length === 0 ? (
+          <p className="muted">
+            Nothing yet. <Link href={`/s/${slug}/upload`}>Upload the first photo or video.</Link>
+          </p>
+        ) : (
+          <>
+            <ul className="gallery-grid">
+              {recent.map((t) => (
+                <li key={t.id}>
+                  <Link href={`/s/${slug}/media/${t.id}`} className="tile">
+                    {t.thumbUrl ? (
+                      // eslint-disable-next-line @next/next/no-img-element
+                      <img src={t.thumbUrl} alt={t.caption ?? "Photo"} loading="lazy" />
+                    ) : (
+                      <span className="tile-placeholder">
+                        {t.kind === "video" ? "Video" : "Photo"}
+                      </span>
+                    )}
+                    {t.kind === "video" && <span className="tile-badge">▶</span>}
+                  </Link>
+                </li>
+              ))}
+            </ul>
+            <Link href={`/s/${slug}/gallery`}>See the whole gallery</Link>
+          </>
+        )}
+      </div>
     </section>
   );
 }

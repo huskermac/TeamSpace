@@ -62,8 +62,16 @@ export async function startWorker(opts: WorkerOptions): Promise<RunningWorker> {
         // Validate on receipt too: a malformed job fails clearly, never half-runs.
         const payload = def.payload.parse(job.data);
         const started = Date.now();
+        const retryLimit = def.options.retryLimit ?? 0;
         try {
-          await handler(payload, { db, log: jobLog, jobId: job.id, email });
+          await handler(payload, {
+            db,
+            log: jobLog,
+            jobId: job.id,
+            email,
+            finalAttempt: job.retryCount >= retryLimit,
+            enqueue: (q, p, o) => boss.send(q, queues[q].payload.parse(p) as object, o ?? {}),
+          });
           jobLog.debug({ ms: Date.now() - started }, "job done");
         } catch (err) {
           jobLog.error(

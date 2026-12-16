@@ -27,6 +27,11 @@ const NOTICES: Record<string, { text: string; kind: "ok" | "error" }> = {
   already_pending: { text: "You already have a request waiting for review.", kind: "ok" },
   already_member: { text: "You are already a member.", kind: "ok" },
   suspended: { text: "Your membership is suspended. Contact a school admin.", kind: "error" },
+  removed: {
+    text: "Removed from the gallery. The files are deleted after 14 days.",
+    kind: "ok",
+  },
+  already_removed: { text: "That item was already removed.", kind: "ok" },
 };
 
 export function Notice({ code }: { code: string | string[] | undefined }) {

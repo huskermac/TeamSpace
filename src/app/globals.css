@@ -196,3 +196,143 @@ table.list td {
   gap: 0.35rem;
   font-weight: 400;
 }
+
+/* Gallery, uploads and the viewer */
+input[type="number"] {
+  font: inherit;
+  font-weight: 400;
+  padding: 0.55rem 0.7rem;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: #fff;
+  max-width: 10rem;
+}
+button.button-danger {
+  background: #fff;
+  color: #a12020;
+  border-color: #a12020;
+}
+button.link-button {
+  background: none;
+  border: none;
+  color: var(--accent);
+  padding: 0;
+  font-weight: 400;
+  text-decoration: underline;
+}
+.error-text {
+  color: #a12020;
+}
+.stack-form {
+  display: grid;
+  gap: 1rem;
+}
+.stack-form > label {
+  display: grid;
+  gap: 0.3rem;
+  font-weight: 600;
+}
+.stack-form > label.check {
+  display: block;
+  font-weight: 400;
+}
+.dropzone {
+  border: 2px dashed var(--border);
+  border-radius: 10px;
+  padding: 1.25rem;
+  text-align: center;
+  display: grid;
+  gap: 0.4rem;
+  cursor: pointer;
+}
+.dropzone input[type="file"] {
+  justify-self: center;
+  max-width: 100%;
+}
+.upload-list progress {
+  width: 100%;
+  height: 0.5rem;
+}
+.upload-row {
+  display: flex;
+  gap: 0.75rem;
+  align-items: baseline;
+  flex-wrap: wrap;
+}
+.upload-name {
+  flex: 1 1 12rem;
+  overflow-wrap: anywhere;
+}
+.upload-status {
+  font-weight: 600;
+}
+.status-done {
+  color: #2f6f2f;
+}
+.status-error {
+  color: #a12020;
+}
+.filters {
+  margin-bottom: 1rem;
+}
+.gallery-grid {
+  list-style: none;
+  padding: 0;
+  margin: 0 0 1rem;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+  gap: 0.6rem;
+}
+.tile {
+  position: relative;
+  display: block;
+  aspect-ratio: 1;
+  border-radius: 8px;
+  overflow: hidden;
+  background: #e9e6de;
+  color: #fff;
+  text-decoration: none;
+}
+.tile img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+.tile-placeholder {
+  display: grid;
+  place-items: center;
+  height: 100%;
+  color: var(--muted);
+}
+.tile-badge {
+  position: absolute;
+  top: 0.4rem;
+  right: 0.4rem;
+  background: rgba(0, 0, 0, 0.65);
+  border-radius: 4px;
+  padding: 0.1rem 0.35rem;
+  font-size: 0.8rem;
+}
+.tile-caption {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  padding: 1.2rem 0.5rem 0.4rem;
+  font-size: 0.8rem;
+  background: linear-gradient(transparent, rgba(0, 0, 0, 0.7));
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.viewer {
+  margin-bottom: 1rem;
+}
+.viewer img {
+  display: block;
+  max-width: 100%;
+  max-height: 80vh;
+  margin: 0 auto;
+  border-radius: 8px;
+}

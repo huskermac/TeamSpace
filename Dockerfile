@@ -24,7 +24,19 @@ ARG NEXT_PUBLIC_CLERK_SIGN_IN_URL=/sign-in
 ARG NEXT_PUBLIC_CLERK_SIGN_UP_URL=/sign-up
 RUN npm run build
 
-# --- 3. Small runtime image: no source, no dev dependencies -------------------------
+# --- 3. Native packages the worker loads at run time (see scripts/build-node.mjs) --
+# Installed on their own, at the exact versions in package-lock.json, so the
+# runtime image carries just these two instead of every dependency.
+FROM base AS worker-native
+WORKDIR /native
+COPY package-lock.json ./lock.json
+RUN node -e "const p=require('./lock.json').packages; \
+      console.log(['sharp','heic-convert'].map(n=>n+'@'+p['node_modules/'+n].version).join(' '))" > pkgs \
+ && rm lock.json && npm init -y >/dev/null \
+ && npm install --omit=dev --no-audit --no-fund $(cat pkgs) \
+ && node -e "require('sharp')" && node -e "require('heic-convert')"
+
+# --- 4. Small runtime image: no source, no dev dependencies -------------------------
 FROM base AS runner
 ENV NODE_ENV=production \
     PORT=3000 \
@@ -33,6 +45,7 @@ COPY --from=build --chown=node:node /app/.next/standalone ./
 COPY --from=build --chown=node:node /app/.next/static ./.next/static
 COPY --from=build --chown=node:node /app/public ./public
 COPY --from=build --chown=node:node /app/dist ./dist
+COPY --from=worker-native --chown=node:node /native/node_modules ./dist/node_modules
 COPY --from=build --chown=node:node /app/drizzle ./drizzle
 USER node
 EXPOSE 3000

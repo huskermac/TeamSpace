@@ -82,9 +82,27 @@ The web and worker services receive the same set; each ignores what it does not 
 list per environment is simpler and less error-prone than per-service folders, and both services are
 ours.
 
-**Phase 1 additions** (add when those services are set up): `R2_ACCOUNT_ID`, `R2_ACCESS_KEY_ID`,
-`R2_SECRET_ACCESS_KEY`, `R2_BUCKET`, `MUX_TOKEN_ID`, `MUX_TOKEN_SECRET`, `MUX_WEBHOOK_SECRET`,
-`MUX_SIGNING_KEY_ID`, `MUX_SIGNING_PRIVATE_KEY`, `TWILIO_ACCOUNT_SID`, `TWILIO_AUTH_TOKEN`, `TWILIO_MESSAGING_SERVICE_SID`, `SENTRY_DSN`.
+### Photos and videos (Cloudflare R2, Mux)
+
+How these are used: [media.md](media.md). All are needed by **both** web and worker.
+
+| Key                       | What it is                                                                                         | Values                                                                                           |
+| ------------------------- | -------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------ |
+| `R2_ACCOUNT_ID`           | Cloudflare account ID (32 characters, shown on the R2 overview page). Not a secret on its own.     | Same everywhere                                                                                  |
+| `R2_BUCKET`               | The environment's private bucket. Not a secret.                                                    | dev: `teamspace-dev`; staging: `teamspace-staging`; prod: `teamspace-prod`                       |
+| `R2_ACCESS_KEY_ID`        | R2 API token's access key, "Object Read & Write" on that one bucket only                           | Differ (one token per bucket)                                                                    |
+| `R2_SECRET_ACCESS_KEY`    | That token's secret access key (shown once when the token is created)                              | Differ                                                                                           |
+| `MUX_TOKEN_ID`            | Mux access token ID, permission "Mux Video: Read and Write"                                        | dev + staging: Mux "Development" environment; prod: Mux "Production" environment                 |
+| `MUX_TOKEN_SECRET`        | That access token's secret                                                                         | Same split                                                                                       |
+| `MUX_SIGNING_KEY_ID`      | ID of a Mux signing key (for signed playback)                                                      | Same split                                                                                       |
+| `MUX_SIGNING_KEY_PRIVATE` | That signing key's private key, exactly as Mux shows it (a long base64 string)                     | Same split                                                                                       |
+| `MUX_WEBHOOK_SECRET`      | Verifies Mux's webhook calls (one per webhook endpoint)                                            | staging and prod each have their own. dev: not needed (the worker checks on videos itself)      |
+
+Without the `R2_*` keys uploads fail with an error and the rest of the site keeps working; without
+the `MUX_*` keys photos work but videos never become ready.
+
+**Later additions** (added when those services are set up): `TWILIO_ACCOUNT_SID`,
+`TWILIO_AUTH_TOKEN`, `TWILIO_MESSAGING_SERVICE_SID`, `SENTRY_DSN`.
 
 ## Safety nets
 
